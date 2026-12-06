@@ -9,6 +9,11 @@ Ridge regression on EVI2, NDVI, NIRv, day of year and plot identity gives R² 0.
 RMSE 0.411 LAI units for a known plot on an unvisited date, cross-validated by field
 campaign. Day of year alone gives R² 0.721.
 
+**Start here:** [notebooks/00-start-here.ipynb](notebooks/00-start-here.ipynb) gives the
+question, data, results and weak spots in plain words. Every headline number comes from a
+function in [`results/`](results/__init__.py): `python -m results` prints them all with the
+function behind each one.
+
 Write-up, including the weaknesses:
 [docs/predicting-forest-leaf-area.md](docs/predicting-forest-leaf-area.md).
 
@@ -25,6 +30,7 @@ Recreating all of it from a bare laptop, in fifteen steps:
 | [`s8/`](s8/) | Ground LAI retrieval: campaign-grouped CV, the model ladder, forecast by horizon | `build` `fit` `forecast` `findings` |
 | [`s4/`](s4/) | Matched-SZA decomposition. Incomplete: the available sensors cannot answer the question, see S4-07 | `build` `findings` |
 | [`study2/`](study2/) | Solar zenith angle and the HF365 record. Ingest and QC only, see [study2/README.md](study2/README.md) | |
+| [`results/`](results/) | One function per headline number, refit from the package outputs, and the notebook charts | `python -m results` `--list` `--code NAME` |
 
 Run as `python -m <package> <command>`.
 

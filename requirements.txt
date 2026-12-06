@@ -5,11 +5,11 @@
 # scipy can go back up. The fallback smoother (sklearn SplineTransformer + Ridge)
 # has no such constraint.
 
-numpy>=2.4
+numpy>=2.4,<2.5                # 2.5 breaks the Fmask decoder (s1/qa.py): uint16 vs -1
 pandas>=3.0
 scipy>=1.16,<1.17          # upper bound imposed by pygam
 plotly>=6.9
-scikit-learn>=1.8
+scikit-learn>=1.8,<1.9     # 1.9 splits the grouped folds differently: R2 0.8969, not 0.8977
 pypdf>=6.14                # equation extraction from docs/ssrn-4237352.pdf
 
 pvlib>=0.15                # solar position (NREL SPA), clear-sky, Erbs diffuse fraction
@@ -24,3 +24,8 @@ rasterio>=1.5              # windowed reads of native HLS COGs
 requests>=2.32             # CMR granule search (public, no credentials)
 earthaccess>=0.12          # NASA Earthdata Login + granule access; REQUIRED for
                            # S1 stages 1+. `python -m s1 check` reports if missing.
+
+# Notebooks (notebooks/) and the results module (results/)
+matplotlib>=3.10
+nbconvert>=7.16
+ipykernel>=6.29

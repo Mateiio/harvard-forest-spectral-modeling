@@ -135,12 +135,13 @@ def f04_sza_is_the_calendar() -> F:
              "s8/model.py:sza_is_the_calendar; s8/findings.py:f04_sza_is_the_calendar")
 
 
-def f05_modis_adds_nothing() -> F:
-    m = _pairs()
-    if not MODIS_CSV.exists():
-        return F("S8-05", "MODIS adds nothing to the retrieval",
-                 "SKIPPED: MODIS point-sample export not found", False, "",
-                 str(MODIS_CSV))
+def modis_joined(m: pd.DataFrame | None = None) -> tuple[pd.DataFrame, float, float]:
+    """Pairs that have a good-quality MODIS value within 4 days of the ground date.
+
+    Returns the joined pairs, the median spread of LAI between the five MODIS
+    cells on a date, and the share of good retrievals flagged saturated.
+    """
+    m = _pairs() if m is None else m
     p = "MCD15A2H_061_"
     mo = pd.read_csv(MODIS_CSV, parse_dates=["Date"])
     mo = mo[mo[p + "FparLai_QC_MODLAND_Description"].str.startswith("Good")]
@@ -166,6 +167,15 @@ def f05_modis_adds_nothing() -> F:
                                    direction="nearest",
                                    tolerance=pd.Timedelta(days=4)))
     j = pd.concat(parts, ignore_index=True).dropna(subset=["modis_lai"])
+    return j, float(spread), float(sat)
+
+
+def f05_modis_adds_nothing() -> F:
+    if not MODIS_CSV.exists():
+        return F("S8-05", "MODIS adds nothing to the retrieval",
+                 "SKIPPED: MODIS point-sample export not found", False, "",
+                 str(MODIS_CSV))
+    j, spread, sat = modis_joined()
     base = s8model.SPECTRAL + s8model.CALENDAR
     without = _score(j, base, True)
     with_m = _score(j, base + ["modis_lai", "modis_fpar"], True)
