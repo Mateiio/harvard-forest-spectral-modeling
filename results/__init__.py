@@ -1,0 +1,516 @@
+"""Every headline number in this project, each made by one small function.
+
+The notebooks in ``notebooks/`` and the README quote numbers. This module is
+where those numbers come from. Each function below reads the files that the
+packages write (``wp0/out``, ``s1/out``, ``s7/out``, ``s8/out``) and returns a
+small table or dictionary. Where a number comes from a model, the function
+refits the model here rather than reading a saved score, so you can see the
+exact code that produced it.
+
+    python -m results                 print the scorecard
+    python -m results --code NAME     print the source of one function
+    python -m results --list          list the functions
+
+From Python::
+
+    import results
+    results.scorecard()               # one row per headline number
+    results.model_ladder()            # any single result
+    results.show_code("model_ladder") # the code behind it
+
+Before running: ``python -m wp0 run``, the S1 pipeline, ``python -m s7 run`` and
+``python -m s8 run`` must have written their ``out/`` folders. See
+``docs/recreating-the-results.md``.
+"""
+
+from __future__ import annotations
+
+import functools
+import inspect
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+WP0_OUT = ROOT / "wp0" / "out"
+S1_OUT = ROOT / "s1" / "out"
+S7_OUT = ROOT / "s7" / "out"
+S8_OUT = ROOT / "s8" / "out"
+
+SEASONS = ["winter", "green-up", "peak", "senescence", "late"]
+SEASON_BOUNDS = [0, 120, 160, 250, 300, 366]     # day of year, same as s8.model
+
+
+# ---------------------------------------------------------------- the data
+
+
+def ground_record() -> dict:
+    """The cleaned ground measurements (Harvard Forest dataset HF069).
+
+    One row is one plot on one date. Labels that are not real plots are
+    already removed by ``python -m wp0 run``.
+    """
+    g = pd.read_csv(WP0_OUT / "hf069_plot_clean.csv", parse_dates=["date"])
+    return {"rows": len(g),
+            "plots": int(g["plot"].nunique()),
+            "field_campaigns": int(g["campaign_id"].nunique()),
+            "first": str(g["date"].min().date()),
+            "last": str(g["date"].max().date())}
+
+
+def satellite_record() -> dict:
+    """The rebuilt satellite record: one row per plot per satellite pass.
+
+    "Usable" means the plot's 30 m cell was clear (no cloud, shadow, snow,
+    high aerosol, fill or impossible reflectance) on that pass.
+    """
+    c = pd.read_csv(S1_OUT / "hf365_v2_candidate.csv", parse_dates=["date"])
+    u = c[c["single_usable"]]
+    return {"plot_passes": len(c),
+            "usable_plot_passes": len(u),
+            "passes": int(c["date"].nunique()),
+            "passes_with_a_usable_plot": int(u["date"].nunique()),
+            "plots": int(c["plot"].nunique()),
+            "first_usable": str(u["date"].min().date()),
+            "last_usable": str(u["date"].max().date())}
+
+
+def cloud_mask_funnel() -> pd.DataFrame:
+    """How many 30 m cell observations survive quality masking, and why the rest don't."""
+    p = pd.read_csv(S1_OUT / "hls_v2_pixels.csv", usecols=["usable", "rejected_reason"])
+    reason = p["rejected_reason"].fillna("kept").replace({
+        "fmask": "cloud, shadow, snow or high aerosol (quality layer)",
+        "reflectance_out_of_range": "impossible reflectance",
+        "fill": "missing value (fill)"})
+    t = reason.value_counts().rename_axis("outcome").reset_index(name="cell_observations")
+    t["percent"] = (100 * t["cell_observations"] / len(p)).round(1)
+    t = t.sort_values("cell_observations", ascending=False, ignore_index=True)
+    t.index = t.index + 1
+    return t
+
+
+def matched_pairs() -> dict:
+    """Ground measurements matched to a usable satellite pass within 3 days."""
+    from s8 import data as s8data
+    m = s8data.load_pairs()
+    return {"pairs": len(m),
+            "plots": int(m["plot"].nunique()),
+            "field_campaigns": int(m["campaign_id"].nunique()),
+            "first": str(m["date"].min().date()),
+            "last": str(m["date"].max().date()),
+            "median_days_apart": float(m["days_apart"].median())}
+
+
+def wood_in_winter_reading() -> dict:
+    """How much of the ground instrument's reading is wood, not leaves.
+
+    The ground instrument (LAI-2000/2200) cannot tell a leaf from a branch, so
+    the column named ``lai`` in HF069 is really plant area index (PAI). The
+    site-level file carries both the all-surface mean and a deciduous-leaf
+    mean. Before day 100 the trees are bare, so the gap between them is wood.
+    Reads ``HF069/hf069-02-lai-site.csv`` from ``HF_DATA_ROOT``.
+    """
+    from wp0 import io as wio
+    site = pd.read_csv(wio.RAW["hf069_site"], parse_dates=["date"])
+    off = site[site["doy"] < 100]
+    return {"winter_readings": len(off),
+            "plant_area_index": round(float(off["all_mean"].mean()), 2),
+            "leaf_area_index": round(float(off["decid_mean"].mean()), 2),
+            "wood": round(float(off["all_mean"].mean() - off["decid_mean"].mean()), 2)}
+
+
+# --------------------------------------------------------------- the model
+
+
+def _cv(m: pd.DataFrame, name: str, regime: str = "known_plot",
+        target: str = "lai") -> tuple[np.ndarray, dict]:
+    from s8 import model as s8model
+    cols, plots = s8model.LADDER[name]
+    if regime == "new_plot":
+        plots = False
+    return s8model.cross_validate(s8model.build(m, cols, plots, target, regime))
+
+
+PLAIN_NAMES = {
+    "calendar only": "Date only (no satellite)",
+    "evi2 only": "EVI2 only",
+    "ndvi only": "NDVI only",
+    "spectral only": "EVI2 + NDVI + NIRv",
+    "spectral + calendar": "Satellite + date",
+    "plot id + calendar": "Date + which plot (no satellite)",
+    "spectral + calendar + plot id": "Satellite + date + which plot (the model)",
+    "+ sza (rejected)": "The model + sun angle",
+}
+
+
+def model_ladder() -> pd.DataFrame:
+    """Refit every model from the matched pairs and score it.
+
+    Ridge regression, 5-fold cross-validation with folds grouped by field
+    campaign, so a field trip is never split between training and testing.
+    Sorted best first.
+    """
+    from s8 import data as s8data, model as s8model
+    m = s8data.load_pairs()
+    rows = []
+    for name in s8model.LADDER:
+        _, s = _cv(m, name)
+        rows.append({"model": PLAIN_NAMES[name], "inputs": name,
+                     "r2": s["r2"], "rmse_lai": s["rmse"], "pairs": s["n"]})
+    t = pd.DataFrame(rows).sort_values("r2", ascending=False, ignore_index=True)
+    t.index = t.index + 1
+    return t
+
+
+def main_scores() -> pd.DataFrame:
+    """The three scores that matter, refit from the matched pairs.
+
+    1. A plot that was measured on other dates, on a date nobody visited.
+    2. A plot that was never measured (folds grouped by plot, no plot term).
+       Scored on raw PAI: LAI here is PAI minus the plot's own lowest reading,
+       which a plot nobody has visited does not have.
+    3. The baseline: the date alone, no satellite.
+    4. Row 1 scored on PAI, to compare like with like against row 2.
+
+    ``rmse`` and ``bias`` are in the units of ``target``.
+    """
+    from s8 import data as s8data, model as s8model
+    m = s8data.load_pairs()
+    rows = [("Known plot, new date", s8model.CHOSEN, "known_plot", "lai"),
+            ("Never-measured plot", "spectral + calendar", "new_plot", "pai"),
+            ("Baseline: date only", "calendar only", "known_plot", "lai"),
+            ("Known plot, new date", s8model.CHOSEN, "known_plot", "pai")]
+    out = []
+    for label, name, regime, target in rows:
+        _, s = _cv(m, name, regime, target)
+        out.append({"question": label, "target": target, "r2": s["r2"],
+                    "rmse": s["rmse"], "bias": s["bias"], "pairs": s["n"],
+                    "groups_held_out": s["n_groups"]})
+    t = pd.DataFrame(out)
+    t.index = t.index + 1
+    return t
+
+
+def random_forest_check(seed: int = 0) -> pd.DataFrame:
+    """Ridge regression against a random forest, same inputs, same campaign-grouped folds.
+
+    The forest uses 300 trees and a fixed seed so the result repeats.
+    """
+    from sklearn.ensemble import RandomForestRegressor
+    from sklearn.model_selection import GroupKFold
+    from sklearn.metrics import r2_score
+    from s8 import data as s8data, model as s8model
+    m = s8data.load_pairs()
+    cols, plots = s8model.LADDER[s8model.CHOSEN]
+    d = s8model.build(m, cols, plots, "lai", "known_plot")
+    ridge = s8model.cross_validate(d)[1]["r2"]
+    pred = np.full(len(d.y), np.nan)
+    for tr, te in GroupKFold(s8model.N_SPLITS).split(d.X, d.y, d.groups):
+        rf = RandomForestRegressor(n_estimators=300, random_state=seed, n_jobs=-1)
+        pred[te] = rf.fit(d.X[tr], d.y[tr]).predict(d.X[te])
+    t = pd.DataFrame([{"model": "ridge regression (used)", "r2": ridge},
+                      {"model": "random forest", "r2": round(float(r2_score(d.y, pred)), 4)}])
+    t.index = t.index + 1
+    return t
+
+
+def predictions() -> pd.DataFrame:
+    """Out-of-fold predictions of the chosen model, one row per matched pair."""
+    from s8 import data as s8data, model as s8model
+    m = s8data.load_pairs()
+    cols, _ = s8model.LADDER[s8model.CHOSEN]
+    sub = m.dropna(subset=cols + ["lai"]).copy()
+    sub["predicted_lai"], _ = _cv(sub, s8model.CHOSEN)
+    sub["error"] = sub["predicted_lai"] - sub["lai"]
+    sub["season"] = pd.cut(sub["doy"], SEASON_BOUNDS, labels=SEASONS)
+    return sub[["date", "plot", "doy", "season", "lai", "predicted_lai", "error"]]
+
+
+def error_by_days_apart() -> pd.DataFrame:
+    """Validation scores split by how many days apart the ground visit and satellite pass are.
+
+    Uses the same held-out predictions as ``main_scores()`` (nothing is refit
+    differently); only the scoring is split. ``peak_share`` is the share of
+    pairs in that row that fall in peak season, because the mix of seasons
+    differs between rows.
+    """
+    from sklearn.metrics import r2_score
+    from s8 import data as s8data
+    p = predictions().merge(s8data.load_pairs()[["date", "plot", "days_apart"]],
+                            on=["date", "plot"], how="left")
+    p["days_apart"] = p["days_apart"].abs().round().astype(int)
+    rows = []
+    for d, g in p.groupby("days_apart"):
+        rows.append({"days_apart": int(d), "pairs": len(g),
+                     "r2": round(float(r2_score(g["lai"], g["predicted_lai"])), 3),
+                     "rmse_lai": round(float(np.sqrt((g["error"] ** 2).mean())), 3),
+                     "mae_lai": round(float(g["error"].abs().mean()), 3),
+                     "bias_lai": round(float(g["error"].mean()), 3),
+                     "peak_share": round(float((g["season"] == "peak").mean()), 2)})
+    t = pd.DataFrame(rows)
+    t.index = t.index + 1
+    return t
+
+
+def _five(x: pd.Series) -> dict:
+    q = x.quantile([0, .25, .5, .75, 1]).to_numpy()
+    return {"n": int(x.count()), "min": q[0], "q1": q[1], "median": q[2], "q3": q[3], "max": q[4]}
+
+
+def five_number_summaries() -> pd.DataFrame:
+    """Five-number summaries (min, Q1, median, Q3, max) for how the pairs were made.
+
+    1. Days between the ground visit and the satellite pass, per pair. HF069
+       records dates, not times, so this is in whole days.
+    2. The same, with sign: satellite date minus ground date (negative means
+       the pass came before the visit).
+    3. 30 m cells a plot's circle touches, per plot (37 plots in the pairs).
+       The model reads the one cell holding most of the plot.
+    4. Of those cells, how many were clear on the pass used, per pair.
+    """
+    from s8 import data as s8data
+    m = s8data.load_pairs()
+    c = pd.read_csv(S1_OUT / "hf365_v2_candidate.csv", parse_dates=["date"],
+                    usecols=["plot", "date", "product", "n_pixels_touched", "n_pixels_usable"])
+    j = m.merge(c.rename(columns={"date": "sat_date"}), on=["plot", "sat_date", "product"],
+                how="left", validate="many_to_one")
+    rows = [("days apart, per pair", m["days_apart"].abs()),
+            ("satellite date minus ground date, days", (m["sat_date"] - m["date"]).dt.days),
+            ("cells a plot touches, per plot", j.drop_duplicates("plot")["n_pixels_touched"]),
+            ("of those, clear on the pass used, per pair", j["n_pixels_usable"])]
+    t = pd.DataFrame([{"measure": name, **_five(x)} for name, x in rows])
+    t.index = t.index + 1
+    return t
+
+
+def skill_by_season() -> pd.DataFrame:
+    """R² within each season, with and without the plot term.
+
+    Shows where the satellite helps and where the plot's own average does
+    the work.
+    """
+    from s8 import data as s8data, model as s8model
+    t = s8model.season_skill(s8data.load_pairs())
+    t = t.pivot(index="season", columns="features", values="r2").loc[SEASONS]
+    t = t.rename(columns={"spectral + calendar": "satellite + date",
+                          s8model.CHOSEN: "satellite + date + which plot"})
+    t.columns.name = None
+    t["spread_of_lai_in_season"] = (
+        s8model.season_skill(s8data.load_pairs())
+        .query("features == @s8model.CHOSEN").set_index("season")
+        .loc[SEASONS, "target_sd"].to_numpy())
+    t = t.reset_index()
+    t.index = t.index + 1
+    return t
+
+
+def forecast_by_horizon() -> pd.DataFrame:
+    """Predicting a future date, from what was known h days earlier.
+
+    Refits each reference on ``s8/out/forecast_pairs.csv`` (written by
+    ``python -m s8 forecast``). "Date only" is the bar to beat; "last pass
+    carried forward" assumes nothing changes.
+    """
+    from s8 import forecast as s8fc, model as s8model
+    fp = pd.read_csv(S8_OUT / "forecast_pairs.csv", parse_dates=["date"])
+    names = {"calendar": "date only", "persistence": "last pass carried forward",
+             "forecast": "satellite + date", "forecast + trend": "satellite + date + trend"}
+    rows = []
+    for h, m in fp.groupby("horizon"):
+        row = {"days_ahead": int(h)}
+        for ref, (cols, plots) in s8fc.REFERENCES.items():
+            sub = m.dropna(subset=cols + ["lai"])
+            _, s = s8model.cross_validate(s8model.build(sub, cols, plots, "lai", "known_plot"))
+            row[names[ref]] = s["r2"]
+        rows.append(row)
+    t = pd.DataFrame(rows)
+    t.index = t.index + 1
+    return t
+
+
+def rejected_inputs() -> pd.DataFrame:
+    """Two inputs that were tried and dropped, refit here.
+
+    Sun angle: added to the chosen model. MODIS LAI: added on the pairs that
+    have a MODIS value (MODIS ends in December 2020).
+    """
+    from s8 import data as s8data, model as s8model, findings as s8f
+    m = s8data.load_pairs()
+    base = _cv(m, s8model.CHOSEN)[1]["r2"]
+    sza = _cv(m, "+ sza (rejected)")[1]["r2"]
+    rows = [{"input": "sun angle (solar zenith)", "pairs": len(m),
+             "r2_without": base, "r2_with": sza}]
+    if s8f.MODIS_CSV.exists():
+        j, _, _ = s8f.modis_joined(m)
+        base_cols = s8model.SPECTRAL + s8model.CALENDAR
+        fit = lambda cols: s8model.cross_validate(
+            s8model.build(j, cols, True, "lai", "known_plot"))[1]["r2"]
+        rows.append({"input": "MODIS LAI and FPAR", "pairs": len(j),
+                     "r2_without": fit(base_cols),
+                     "r2_with": fit(base_cols + ["modis_lai", "modis_fpar"])})
+    else:
+        rows.append({"input": "MODIS LAI and FPAR (needs the MODIS file in HF_DATA_ROOT)",
+                     "pairs": None, "r2_without": None, "r2_with": None})
+    t = pd.DataFrame(rows)
+    t["change"] = (t["r2_with"] - t["r2_without"]).round(4)
+    t.index = t.index + 1
+    return t
+
+
+LAI_BINS = [-0.01, 1, 2, 3, 4, 10]
+SPRING_ENDS_DOY = 182          # 1 July
+
+
+def spring_autumn_gap() -> pd.DataFrame:
+    """At the same ground leaf area, does spring EVI2 read higher than autumn EVI2?
+
+    Definitions, written down so the number can be checked: pairs are binned
+    by measured LAI into 0-1, 1-2, 2-3, 3-4 and 4+; spring is before day 182
+    (1 July), autumn is on or after it. The gap is mean spring EVI2 minus mean
+    autumn EVI2 in each bin.
+    """
+    from s8 import data as s8data
+    m = s8data.load_pairs().dropna(subset=["evi2", "lai"])
+    m["half"] = np.where(m["doy"] < SPRING_ENDS_DOY, "spring", "autumn")
+    m["lai_bin"] = pd.cut(m["lai"], LAI_BINS, labels=["0-1", "1-2", "2-3", "3-4", "4+"])
+    t = m.groupby(["lai_bin", "half"], observed=True)["evi2"].agg(["mean", "size"]).unstack()
+    out = pd.DataFrame({"lai_bin": t.index.astype(str),
+                        "spring_evi2": t[("mean", "spring")].round(3).to_numpy(),
+                        "autumn_evi2": t[("mean", "autumn")].round(3).to_numpy(),
+                        "gap": (t[("mean", "spring")] - t[("mean", "autumn")]).round(3).to_numpy(),
+                        "spring_pairs": t[("size", "spring")].to_numpy(),
+                        "autumn_pairs": t[("size", "autumn")].to_numpy()})
+    out.index = out.index + 1
+    return out
+
+
+def sun_angle_interaction() -> pd.DataFrame:
+    """Is there a leaf area x sun angle interaction in EVI2, and does it survive
+    when spring and autumn cover the same sun angles?
+
+    Ordinary least squares, EVI2 ~ LAI + SZA + LAI*SZA, on all pairs and then
+    only on pairs with SZA between 24 and 40 degrees, where both halves of the
+    year have data. Returns the t statistic of the interaction term.
+    """
+    from s8 import data as s8data
+    m = s8data.load_pairs().dropna(subset=["evi2", "lai", "sza"])
+
+    def t_interaction(d: pd.DataFrame) -> float:
+        X = np.c_[np.ones(len(d)), d["lai"], d["sza"], d["lai"] * d["sza"]]
+        y = d["evi2"].to_numpy(float)
+        beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+        r = y - X @ beta
+        cov = (r @ r / (len(y) - X.shape[1])) * np.linalg.inv(X.T @ X)
+        return round(float(beta[3] / np.sqrt(cov[3, 3])), 2)
+
+    band = m[m["sza"].between(24, 40)]
+    t = pd.DataFrame([
+        {"pairs_used": "all sun angles", "pairs": len(m), "t_interaction": t_interaction(m)},
+        {"pairs_used": "24 to 40 degrees only", "pairs": len(band),
+         "t_interaction": t_interaction(band)}])
+    t.index = t.index + 1
+    return t
+
+
+# ---------------------------------------------------- measurement error (S7)
+
+
+@functools.lru_cache(maxsize=1)
+def _tc_estimates():
+    from s7 import tc
+    t = pd.read_csv(S7_OUT / "triplet_evi2.csv", parse_dates=["ground_date"])
+    return tc.classical(t["pai"], t["hls"], t["modis_lai"]), tc.block_bootstrap(t, n_boot=2000)
+
+
+def measurement_error() -> pd.DataFrame:
+    """Random error of each measurement, with no stream treated as truth.
+
+    Triple collocation on matched (ground PAI, Landsat/Sentinel EVI2, MODIS
+    LAI) triplets. 95 % intervals resample whole (date, MODIS cell) blocks,
+    because plots in one MODIS cell share its value. Refit here from
+    ``s7/out/triplet_evi2.csv``.
+    """
+    from s7 import tc
+    base, boot = _tc_estimates()
+    labels = {"ground": ("Ground (HF069)", "PAI"),
+              "hls": ("Landsat + Sentinel-2 (HLS)", "EVI2"),
+              "modis": ("MODIS", "LAI")}
+    rows = []
+    for n in tc.NAMES:
+        rows.append({"measurement": labels[n][0], "units": labels[n][1],
+                     "error_sd": round(base[f"sd_err_{n}"], 4),
+                     "ci_low": round(float(boot[f"sd_err_{n}"].quantile(.025)), 4),
+                     "ci_high": round(float(boot[f"sd_err_{n}"].quantile(.975)), 4),
+                     "share_of_variance_that_is_error":
+                         round(100 * base[f"frac_var_error_{n}"], 1)})
+    t = pd.DataFrame(rows)
+    t.index = t.index + 1
+    return t
+
+
+def linearity_check() -> pd.DataFrame:
+    """Is the ground-satellite relationship a straight line? (Triple collocation needs it.)
+
+    For EVI2 and for NDVI, fits ground PAI against the index with and without
+    a squared term and reports how much the curve improves the fit. Rebuilds
+    both triplet tables from the S1 record, the ground file and MODIS.
+    """
+    from s7 import collocate, tc
+    rows = []
+    for measure in ("evi2", "ndvi"):
+        t = collocate.build(measure)
+        lin = tc.linearity(t).set_index("pair")
+        r = lin.loc["pai ~ hls"]
+        rows.append({"index": measure.upper(), "triplets": int(r["n"]),
+                     "pearson_r": round(float(r["pearson"]), 3),
+                     "curve_improves_fit_pct": round(float(r["curvature_reduces_ss_pct"]), 2),
+                     "curve_p_value": round(float(r["quadratic_p"]), 4)})
+    t = pd.DataFrame(rows)
+    t.index = t.index + 1
+    return t
+
+
+# --------------------------------------------------------------- scorecard
+
+SCORECARD = [
+    # (what, function, how to read the value)
+    ("Known plot, new date: R²", "main_scores", lambda: main_scores().loc[1, "r2"]),
+    ("Known plot, new date: RMSE (LAI)", "main_scores", lambda: main_scores().loc[1, "rmse"]),
+    ("Never-measured plot (PAI): R²", "main_scores", lambda: main_scores().loc[2, "r2"]),
+    ("Known plot, new date (PAI): R²", "main_scores", lambda: main_scores().loc[4, "r2"]),
+    ("Date only, no satellite: R²", "main_scores", lambda: main_scores().loc[3, "r2"]),
+    ("Matched ground-satellite pairs", "matched_pairs", lambda: matched_pairs()["pairs"]),
+    ("Plots in the pairs", "matched_pairs", lambda: matched_pairs()["plots"]),
+    ("Field campaigns in the pairs", "matched_pairs", lambda: matched_pairs()["field_campaigns"]),
+    ("Usable plot passes, rebuilt record", "satellite_record",
+     lambda: satellite_record()["usable_plot_passes"]),
+    ("Satellite passes with a usable plot", "satellite_record",
+     lambda: f"{satellite_record()['passes_with_a_usable_plot']} of {satellite_record()['passes']}"),
+    ("Error SD, ground (PAI)", "measurement_error", lambda: measurement_error().loc[1, "error_sd"]),
+    ("Error SD, HLS (EVI2)", "measurement_error", lambda: measurement_error().loc[2, "error_sd"]),
+    ("Error SD, MODIS (LAI)", "measurement_error", lambda: measurement_error().loc[3, "error_sd"]),
+]
+
+
+def scorecard() -> pd.DataFrame:
+    """Every headline number, with the function that made it."""
+    rows = [{"result": what, "value": get(), "made_by": f"results.{fn}()"}
+            for what, fn, get in SCORECARD]
+    t = pd.DataFrame(rows)
+    t.index = t.index + 1
+    return t
+
+
+def names() -> list[str]:
+    """The functions in this module that produce a result."""
+    skip = {"scorecard", "names", "show_code"}
+    return [n for n, f in globals().items()
+            if inspect.isfunction(f) and not n.startswith("_") and n not in skip
+            and f.__module__ == __name__]
+
+
+def show_code(name: str) -> None:
+    """Print the source of one result function, so you can see what made a number."""
+    print(inspect.getsource(globals()[name]))
