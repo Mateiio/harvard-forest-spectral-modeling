@@ -14,7 +14,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import r2_score
 
 from s8 import data as s8data
@@ -192,25 +191,20 @@ def f05_modis_adds_nothing() -> F:
 
 
 def f06_ridge_beats_the_forest() -> F:
-    m = _pairs()
-    cols, plots = s8model.LADDER[s8model.CHOSEN]
-    d = s8model.build(m, cols, plots, "lai", "leave_campaign_out")
-    _, ridge = s8model.cross_validate(d)
-    pred = np.zeros(len(d.y))
-    for tr, te in s8model.rounds(d):
-        rf = RandomForestRegressor(n_estimators=300, min_samples_leaf=5,
-                                   random_state=0, n_jobs=-1).fit(d.X[tr], d.y[tr])
-        pred[te] = rf.predict(d.X[te])
-    forest = r2_score(d.y, pred)
-    return F("S8-06", "Ridge beats a random forest once folds respect campaigns",
-             f"ridge R2 {ridge['r2']:.4f} against random forest {forest:.4f} on the "
-             f"same design and the same {d.groups.__len__() and len(set(d.groups))} "
-             f"campaign groups",
-             ridge["r2"] > forest,
+    c = pd.read_csv(OUT / "model_comparison.csv", keep_default_na=False)
+    c = c[(c["evaluation"] == "leave_campaign_out") & (c["target"] == "lai")].set_index("model")
+    ridge, forest = c.loc["ridge"], c.loc["random_forest"]
+    best = c["r2"].idxmax()
+    return F("S8-06", "Ridge beats a random forest once rounds respect campaigns",
+             f"leave-campaign-out, LAI, settings tuned inside each round: ridge R2 "
+             f"{ridge['r2']:.4f} against random forest {forest['r2']:.4f} over "
+             f"{int(ridge['rounds'])} rounds; best of the four regressors: {best} "
+             f"({c.loc[best, 'r2']:.4f})",
+             ridge["r2"] > forest["r2"],
              "The earlier MODIS-target notebook found the forest ahead. That "
              "ordering came from splits that let it memorise date-specific "
-             "patterns; grouped folds remove the advantage.",
-             "s8/findings.py:f06_ridge_beats_the_forest")
+             "patterns; grouped rounds remove the advantage.",
+             "s8/model.py:compare_models -> s8/out/model_comparison.csv")
 
 
 def f07_two_regimes() -> F:
@@ -361,7 +355,8 @@ def to_markdown(fs: list[F]) -> str:
          f"Source: {s['n_pairs']} ground-satellite pairs over {s['n_plots']} plots "
          f"and {s['n_campaigns']} field campaigns, {s['window'][0]} to "
          f"{s['window'][1]}. Target is {s['target']}. Chosen model: "
-         f"{s['chosen']}, ridge alpha {s['alpha']}.", "",
+         f"{s['chosen']}, ridge, inputs standardised, alpha tuned inside each round "
+         f"({s['alpha_final_fit']:g} on all pairs).", "",
          f"**Headline (LAI):** R2 {s['leave_campaign_out_lai']['r2']:.3f} / RMSE "
          f"{s['leave_campaign_out_lai']['rmse']:.3f} leave-campaign-out; "
          f"R2 {s['leave_year_out_lai']['r2']:.3f} leave-year-out; "

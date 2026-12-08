@@ -14,11 +14,11 @@ needs_outputs = pytest.mark.skipif(
 def test_main_scores_match_the_readme():
     s = results.main_scores().set_index(["evaluation", "version", "model", "target"])["r2"]
     model = "Satellite + date + plot offset (the model)"
-    assert s["leave-campaign-out", "", model, "lai"] == 0.8955
-    assert s["leave-year-out", "", model, "lai"] == 0.8847
-    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "lai"] == 0.8514
-    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "pai"] == 0.8017
-    assert s["leave-campaign-out", "", "Date only (no satellite)", "lai"] == 0.7176
+    assert s["leave-campaign-out", "", model, "lai"] == 0.8956
+    assert s["leave-year-out", "", model, "lai"] == 0.8856
+    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "lai"] == 0.8465
+    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "pai"] == 0.8075
+    assert s["leave-campaign-out", "", "Date only (no satellite)", "lai"] == 0.7186
 
 
 @needs_outputs
@@ -50,3 +50,10 @@ def test_every_result_function_has_a_docstring():
 def test_scorecard_names_real_functions():
     for _, fn, _ in results.SCORECARD:
         assert fn in results.names()
+
+
+@needs_outputs
+def test_model_comparison_is_complete():
+    c = results.model_comparison()
+    assert len(c) == 32
+    assert c["model"].nunique() == 4

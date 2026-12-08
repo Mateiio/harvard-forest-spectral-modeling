@@ -292,24 +292,41 @@ def pair_pixel_coverage() -> pd.DataFrame:
     return t
 
 
-def random_forest_check(seed: int = 0) -> pd.DataFrame:
-    """Ridge regression against a random forest, same inputs, LAI, leave-campaign-out.
+MODEL_NAMES = {"ridge": "ridge regression", "svr": "support vector regression (RBF)",
+               "random_forest": "random forest", "gradient_boosting": "gradient boosting"}
 
-    The forest uses 300 trees and a fixed seed so the result repeats.
+
+def model_comparison() -> pd.DataFrame:
+    """Four regressors, LAI and PAI, in every evaluation, settings tuned inside each round.
+
+    Same inputs as the chosen model (indices, date, plot offsets; leave-plot-out
+    version A drops the offsets). Each round tunes the regressor's settings on
+    its training pairs only. Read from ``s8/out/model_comparison.csv``, which
+    ``python -m s8 compare`` writes with ``s8.model.compare_models()`` (about 40
+    minutes on 32 cores; too slow to refit here).
     """
-    from sklearn.ensemble import RandomForestRegressor
-    from sklearn.metrics import r2_score
-    from s8 import data as s8data, model as s8model
-    m = s8data.load_pairs()
-    cols, plots = s8model.LADDER[s8model.CHOSEN]
-    d = s8model.build(m, cols, plots, "lai", "leave_campaign_out")
-    ridge = s8model.cross_validate(d)[1]["r2"]
-    pred = np.full(len(d.y), np.nan)
-    for tr, te in s8model.rounds(d):
-        rf = RandomForestRegressor(n_estimators=300, random_state=seed, n_jobs=-1)
-        pred[te] = rf.fit(d.X[tr], d.y[tr]).predict(d.X[te])
-    t = pd.DataFrame([{"model": "ridge regression (used)", "r2": ridge},
-                      {"model": "random forest", "r2": round(float(r2_score(d.y, pred)), 4)}])
+    c = pd.read_csv(S8_OUT / "model_comparison.csv", keep_default_na=False)
+    c["evaluation"] = c["evaluation"].map(EVALUATION_NAMES)
+    c["model"] = c["model"].map(MODEL_NAMES)
+    t = c[["evaluation", "version", "target", "model", "r2", "rmse", "mae", "bias",
+           "pearson_r", "rounds", "settings_most_chosen", "settings_share"]]
+    t = t.sort_values(["evaluation", "version", "target", "r2"],
+                                              ascending=[True, True, True, False],
+                                              ignore_index=True)
+    t.index = t.index + 1
+    return t
+
+
+def random_forest_check() -> pd.DataFrame:
+    """Ridge regression against a random forest: LAI, leave-campaign-out, tuned in each round.
+
+    The two rows of ``model_comparison()`` that answer this; one source for the
+    number everywhere.
+    """
+    t = model_comparison()
+    t = t[(t["evaluation"] == "leave-campaign-out") & (t["target"] == "lai")
+          & t["model"].isin(["ridge regression", "random forest"])][["model", "r2", "rmse"]]
+    t = t.reset_index(drop=True)
     t.index = t.index + 1
     return t
 
