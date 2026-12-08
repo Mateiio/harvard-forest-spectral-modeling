@@ -13,17 +13,18 @@ plant-area-index variance is seasonal. A calendar with no satellite input at all
 scores R2 0.721 (``results.main_scores()``). That is the baseline every
 configuration is reported against, because a model that does not beat it has learned nothing about vegetation.
 
-*Plot identity is a separate signal the satellite cannot see.* A static per-plot offset holds
+*Plot offsets are a separate signal the satellite cannot see.* A static per-plot offset holds
 13.2 % of the variance, and the satellite cannot see it -- S1-06 measured
 between-pixel spread inside a plot footprint at 2.1 % of the seasonal signal.
-Added to the calendar, plot dummies raise R2 from 0.721 to 0.771 and the three
+Added to the calendar, plot offsets raise R2 from 0.721 to 0.771 and the three
 indices raise it to 0.862 (``results.model_ladder()``). On top of both, the
-dummies add a further 0.036. They are therefore a declared part of the model,
-not a nuisance term, and they split the study into two questions with
-two different honest scores:
+offsets add a further 0.036. They are therefore a declared part of the model,
+not a nuisance term. Three evaluations each answer their own question
+(``s8.model`` defines them):
 
-  * **known plot, new date** -- dummies in, folds grouped by campaign
-  * **new plot** -- dummies out, folds grouped by plot
+  1. **leave-campaign-out** -- hide field campaigns; every plot keeps its offset
+  2. **leave-year-out** -- hide a calendar year; every plot keeps its offset
+  3. **leave-plot-out** -- hide one plot; it has no offset of its own
 
 *Zenith angle belongs to S4, not here.* SZA regressed on a day-of-year harmonic
 returns R2 0.9927 with a residual sd of 1.21 degrees, so at this latitude and

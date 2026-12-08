@@ -68,12 +68,12 @@ def predicted_vs_measured():
 
 
 def skill_by_season():
-    """Grouped bars: within-season R², with and without the plot term."""
+    """Grouped bars: within-season R², with and without plot offsets."""
     t = results.skill_by_season()
     x = np.arange(len(t))
     fig, ax = plt.subplots(figsize=(8.0, 3.8))
     for off, col, colour in [(-0.18, "satellite + date", GREY),
-                             (0.18, "satellite + date + which plot", BLUE)]:
+                             (0.18, "satellite + date + plot offset", BLUE)]:
         ax.bar(x + off, t[col], width=0.34, color=colour, label=col)
         for xi, v in zip(x + off, t[col]):
             ax.text(xi, max(v, 0) + 0.015, f"{v:.2f}", ha="center", fontsize=8.5)

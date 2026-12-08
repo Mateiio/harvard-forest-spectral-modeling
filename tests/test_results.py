@@ -12,12 +12,20 @@ needs_outputs = pytest.mark.skipif(
 
 @needs_outputs
 def test_main_scores_match_the_readme():
-    s = results.main_scores()
-    assert list(s["target"]) == ["lai", "pai", "lai", "pai"]
-    assert s.loc[1, "r2"] == 0.8972 and s.loc[1, "rmse"] == 0.4112
-    assert s.loc[2, "r2"] == 0.8078
-    assert s.loc[3, "r2"] == 0.7236
-    assert s.loc[4, "r2"] == 0.9058
+    s = results.main_scores().set_index(["evaluation", "version", "model", "target"])["r2"]
+    model = "Satellite + date + plot offset (the model)"
+    assert s["leave-campaign-out", "", model, "lai"] == 0.8955
+    assert s["leave-year-out", "", model, "lai"] == 0.8847
+    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "lai"] == 0.8514
+    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "pai"] == 0.8017
+    assert s["leave-campaign-out", "", "Date only (no satellite)", "lai"] == 0.7176
+
+
+@needs_outputs
+def test_campaign_blocks_and_shared_pixels():
+    b = results.campaign_block_check()
+    assert list(b["rounds"]) == [92, 46, 31, 11]
+    assert len(results.shared_pixels()) == 8
 
 
 @needs_outputs

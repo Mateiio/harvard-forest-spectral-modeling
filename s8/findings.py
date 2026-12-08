@@ -44,8 +44,8 @@ def _pairs() -> pd.DataFrame:
     return s8data.load_pairs()
 
 
-def _score(m, cols, plots, target="lai", regime="known_plot"):
-    return s8model.cross_validate(s8model.build(m, cols, plots, target, regime))[1]
+def _score(m, cols, plots, target="lai", evaluation="leave_campaign_out"):
+    return s8model.cross_validate(s8model.build(m, cols, plots, target, evaluation))[1]
 
 
 def f01_target_is_derived() -> F:
@@ -194,11 +194,10 @@ def f05_modis_adds_nothing() -> F:
 def f06_ridge_beats_the_forest() -> F:
     m = _pairs()
     cols, plots = s8model.LADDER[s8model.CHOSEN]
-    d = s8model.build(m, cols, plots, "lai", "known_plot")
+    d = s8model.build(m, cols, plots, "lai", "leave_campaign_out")
     _, ridge = s8model.cross_validate(d)
-    from sklearn.model_selection import GroupKFold
     pred = np.zeros(len(d.y))
-    for tr, te in GroupKFold(s8model.N_SPLITS).split(d.X, d.y, d.groups):
+    for tr, te in s8model.rounds(d):
         rf = RandomForestRegressor(n_estimators=300, min_samples_leaf=5,
                                    random_state=0, n_jobs=-1).fit(d.X[tr], d.y[tr])
         pred[te] = rf.predict(d.X[te])
@@ -217,16 +216,16 @@ def f06_ridge_beats_the_forest() -> F:
 def f07_two_regimes() -> F:
     m = _pairs()
     known = _score(m, *s8model.LADDER[s8model.CHOSEN])
-    new = _score(m, s8model.SPECTRAL + s8model.CALENDAR, False, "pai", "new_plot")
+    new = _score(m, s8model.SPECTRAL + s8model.CALENDAR, False, "lai", "leave_plot_out")
     vb = s8model.variance_budget(m)
     return F("S8-07", "The honest score depends on which question is asked",
-             f"known plot on a new date R2 {known['r2']:.4f} (RMSE {known['rmse']:.3f}, "
-             f"{known['n_groups']} campaign folds); a plot never measured, scored on PAI, R2 "
-             f"{new['r2']:.4f} (RMSE {new['rmse']:.3f}, {new['n_groups']} plot folds). "
+             f"leave-campaign-out R2 {known['r2']:.4f} (RMSE {known['rmse']:.3f}, "
+             f"{known['rounds']} rounds); leave-plot-out without plot offsets R2 "
+             f"{new['r2']:.4f} (RMSE {new['rmse']:.3f}, {new['rounds']} rounds). "
              f"A static per-plot offset holds {100 * vb['static_plot_frac']:.1f} % of "
              f"the target's variance",
              known["r2"] > new["r2"],
-             "Quoting the higher number for the new-plot use case overstates the "
+             "Quoting the higher number for a plot with no ground data overstates the "
              "model. Both are written on every run so the write-up has to pick one.",
              "s8/model.py:run_ladder, variance_budget")
 
@@ -237,7 +236,7 @@ def f08_peak_season_is_the_weak_point() -> F:
     b = s[(s["features"] == s8model.CHOSEN) & (s["season"] == "peak")].iloc[0]
     return F("S8-08", "Peak season is where the retrieval is weakest",
              f"at peak (DOY 160-250, n={int(a['n'])}) the spectral model scores R2 "
-             f"{a['r2']:.3f} against {b['r2']:.3f} with plot identity, while "
+             f"{a['r2']:.3f} against {b['r2']:.3f} with plot offsets, while "
              f"green-up reaches "
              f"{s[(s['features'] == s8model.CHOSEN) & (s['season'] == 'green-up')].iloc[0]['r2']:.3f}",
              a["r2"] < 0.6,
@@ -363,10 +362,11 @@ def to_markdown(fs: list[F]) -> str:
          f"and {s['n_campaigns']} field campaigns, {s['window'][0]} to "
          f"{s['window'][1]}. Target is {s['target']}. Chosen model: "
          f"{s['chosen']}, ridge alpha {s['alpha']}.", "",
-         f"**Headline:** R2 {s['known_plot']['r2']:.3f} / RMSE "
-         f"{s['known_plot']['rmse']:.3f} for a known plot on a new date; "
-         f"R2 {s['new_plot']['r2']:.3f} / RMSE {s['new_plot']['rmse']:.3f} PAI for a "
-         f"plot never measured; against a calendar-only baseline of R2 "
+         f"**Headline (LAI):** R2 {s['leave_campaign_out_lai']['r2']:.3f} / RMSE "
+         f"{s['leave_campaign_out_lai']['rmse']:.3f} leave-campaign-out; "
+         f"R2 {s['leave_year_out_lai']['r2']:.3f} leave-year-out; "
+         f"R2 {s['leave_plot_out_A_lai']['r2']:.3f} / RMSE {s['leave_plot_out_A_lai']['rmse']:.3f} "
+         f"leave-plot-out; against a calendar-only baseline of R2 "
          f"{s['baseline_calendar_only']['r2']:.3f}.", ""]
     for sec, ids in SECTIONS.items():
         L += [f"## {sec}", ""]
