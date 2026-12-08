@@ -46,3 +46,58 @@ The new minimum moved for 20 of the 37 paired plots (median +0.21 PAI, max +0.74
 | | 64 d | 0.7784 / 0.7272 / 0.7791 / 0.7793 | 0.7771 / 0.7257 / 0.7778 / 0.7780 |
 
 [tests/test_results.py](../tests/test_results.py) updated to the new `main_scores`; 5 of 5 pass.
+
+## New step (not in the review's nine steps): three evaluations, both targets, plot offsets (branch `eval-redesign`)
+
+**Terms**
+
+1. **plot offset:** one 0/1 input column per plot; ridge learns one coefficient per column, added to every prediction for that plot. Was "plot id", "plot identity", "which plot", "plot dummies".
+2. **round:** one fit that hides some pairs, trains on the rest and predicts the hidden ones. Scores pool all rounds.
+3. **leave-campaign-out** (was `known_plot`): hide 1 field campaign per round (92 rounds; was 5 folds of about 18). Blocks of 2 and 3 adjacent campaigns are also reported.
+4. **leave-year-out** (new): hide 1 calendar year per round (11 rounds).
+5. **leave-plot-out** (was `new_plot`): hide 1 plot per round (37 rounds; was 5 folds of about 7 plots).
+   1. Version A: trained without plot offsets.
+   2. Version B: trained with the other plots' offsets; the held-out plot gets their average.
+   3. LAI: predicted PAI minus the average lowest PAI of the training plots, scored against the held-out plot's actual LAI.
+
+**Changed**
+
+1. [s8/model.py](../s8/model.py): `groups_for()`, `rounds()`, `evaluate()`; `build()` takes an evaluation and a campaign block size; `cross_validate()` runs one round per group, versions A/B, LAI for leave-plot-out, optional exclusion of pixel-sharing neighbours; scores add mean absolute error and Pearson r. `bias` is now prediction minus truth (was truth minus prediction).
+2. [s8/data.py](../s8/data.py): `pixel_neighbours()`; `pair_pixels()` writes `s8/out/pair_pixels.csv` (one row per pair and covering pixel: share of the plot, mask result, index values); `pairs.csv` gains `n_pixels_touched`, `n_pixels_usable`.
+3. [results/\_\_init\_\_.py](../results/__init__.py): `main_scores()` is now 14 rows (3 evaluations x LAI/PAI, model and date-only baseline); new `campaign_block_check()`, `shared_pixels()`, `shared_pixel_check()`, `pair_pixel_coverage()`; every refit uses one campaign per round.
+4. Renamed everywhere: [s8/findings.py](../s8/findings.py), [s8/forecast.py](../s8/forecast.py), [s8/\_\_main\_\_.py](../s8/__main__.py), [s8/\_\_init\_\_.py](../s8/__init__.py), [results/charts.py](../results/charts.py), notebooks 00, 02, 04 and `s8/S8_GroundLAI.ipynb` (code cells).
+5. [tests/test_results.py](../tests/test_results.py): new numbers; 6 of 6 pass.
+
+**Numbers** (old = after step 1, 5 folds; new = one group per round)
+
+| Table | Row | Old | New |
+|---|---|---|---|
+| `main_scores` | leave-campaign-out, model, LAI | R² 0.8972, RMSE 0.4112 | R² 0.8955, RMSE 0.4146, r 0.9463 |
+| | leave-campaign-out, model, PAI | R² 0.9058, RMSE 0.4114 | R² 0.9043, RMSE 0.4148, r 0.9509 |
+| | leave-year-out, model, LAI / PAI | — | R² 0.8847 / 0.8943, RMSE 0.4356 / 0.4358 |
+| | leave-plot-out A, LAI | — (not scorable before) | R² 0.8514, RMSE 0.4945, r 0.9228 |
+| | leave-plot-out A, PAI | R² 0.8078, RMSE 0.5877 | R² 0.8017, RMSE 0.5968, r 0.8954 |
+| | leave-plot-out B, LAI / PAI | — | R² 0.8618 / 0.7706, RMSE 0.4768 / 0.6421 |
+| | date only, leave-campaign-out, LAI | R² 0.7236, RMSE 0.6743 | R² 0.7176, RMSE 0.6816 |
+| | date only, leave-year-out / leave-plot-out, LAI | — | R² 0.7162 / 0.7363 |
+| `campaign_block_check` | 1 / 2 / 3 campaigns / 1 year, LAI R² | — | 0.8955 / 0.8945 / 0.8929 / 0.8847 |
+| `shared_pixel_check` | A, LAI R², neighbours in / out of training | — | 0.8514 / 0.8510 |
+| | B, LAI R², neighbours in / out | — | 0.8618 / 0.8613 |
+| `model_ladder` (LAI, leave-campaign-out) | the model | 0.8972 | 0.8955 |
+| | + sun angle | 0.8966 | 0.8956 |
+| | satellite + date | 0.8639 | 0.8623 |
+| | EVI2 + NDVI + NIRv | 0.8498 | 0.8511 |
+| | EVI2 only | 0.8189 | 0.8195 |
+| | NDVI only | 0.8119 | 0.8138 |
+| | date + plot offset | 0.7704 | 0.7653 |
+| | date only | 0.7236 | 0.7176 |
+| `random_forest_check` | ridge / forest | 0.8972 / 0.8787 | 0.8955 / 0.8874 |
+| `error_by_days_apart` | R² at 0/1/2/3 days | 0.893 / 0.891 / 0.894 / 0.889 | 0.892 / 0.893 / 0.887 / 0.890 |
+| `rejected_inputs` | sun angle | −0.0006 | +0.0001 |
+| | MODIS (1,393 pairs) | 0.9349 → 0.9353 (+0.0004) | 0.9369 → 0.9354 (−0.0015) |
+| `forecast_by_horizon` | 8 d: date / carried / sat+date / +trend | 0.7752 / 0.7840 / 0.8164 / 0.8243 | 0.7759 / 0.7977 / 0.8221 / 0.8239 |
+| | 16 d | 0.7696 / 0.7464 / 0.7786 / 0.7842 | 0.7726 / 0.7471 / 0.7797 / 0.7810 |
+| | 32 d | 0.7741 / 0.7369 / 0.7732 / 0.7845 | 0.7752 / 0.7356 / 0.7750 / 0.7779 |
+| | 64 d | 0.7771 / 0.7257 / 0.7778 / 0.7780 | 0.7762 / 0.7232 / 0.7769 / 0.7759 |
+
+Pixel coverage of the 2,894 pairs: 605 plots covered by 1 pixel, 1,141 by 2, 347 by 3, 801 by 4; in 2,874 pairs every covering pixel is usable, in 20 between half and almost all of the plot is. 8 pixels cover two plots each (`results.shared_pixels()`).

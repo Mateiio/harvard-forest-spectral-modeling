@@ -114,7 +114,7 @@ def run(horizons=HORIZONS) -> tuple[pd.DataFrame, dict]:
         frames.append(m)
         for name, (cols, plots) in REFERENCES.items():
             sub = m.dropna(subset=cols + ["lai"])
-            d = s8model.build(sub, cols, plots, "lai", "known_plot")
+            d = s8model.build(sub, cols, plots, "lai", "leave_campaign_out")
             _, s = s8model.cross_validate(d)
             rows.append({"horizon_days": h, "reference": name,
                          "median_lead_days": int(sub["lead_days"].median()), **s})
@@ -133,7 +133,7 @@ def run(horizons=HORIZONS) -> tuple[pd.DataFrame, dict]:
                               for h in piv.index},
         "max_staleness_days": MAX_STALENESS,
         "note": ("retrieval scores R2 "
-                 f"{json.loads((OUT / 'results_summary.json').read_text('utf8'))['known_plot']['r2']:.3f} "
+                 f"{json.loads((OUT / 'results_summary.json').read_text('utf8'))['leave_campaign_out_lai']['r2']:.3f} "
                  "with the same-date pass available; every number here is "
                  "strictly worse by construction"),
     }

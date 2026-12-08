@@ -72,7 +72,7 @@ def load_satellite() -> pd.DataFrame:
     h = pd.read_csv(sio.OUT / "hf365_v2_candidate.csv", parse_dates=["date"])
     h = h[h["single_usable"]].copy()
     cols = (["date", "plot", "sza", "vza", "product", "platform",
-             "weight_coverage", "evi2_sd_tc"]
+             "weight_coverage", "n_pixels_touched", "n_pixels_usable", "evi2_sd_tc"]
             + [f"{i}_single" for i in INDICES]
             + [f"{i}_weighted" for i in INDICES]
             + ["red_single", "nir_single"])
@@ -108,12 +108,47 @@ def add_features(m: pd.DataFrame) -> pd.DataFrame:
     return m
 
 
+def pixel_neighbours() -> dict[str, set[str]]:
+    """For each plot, the other plots that share at least one 30 m pixel with it."""
+    cw = pd.read_csv(sio.WP0_INPUTS["crosswalk_hls"], usecols=["plot", "hls_pixel"])
+    by_pixel = cw.groupby("hls_pixel")["plot"].apply(set)
+    out: dict[str, set[str]] = {}
+    for plots in by_pixel:
+        for p in plots:
+            out.setdefault(p, set()).update(plots - {p})
+    return {p: n for p, n in out.items() if n}
+
+
+def pair_pixels(m: pd.DataFrame) -> pd.DataFrame:
+    """One row per (pair, pixel covering the plot): how the satellite value was made.
+
+    ``overlap_frac`` is the pixel's share of the plot's area; ``is_dominant``
+    marks the pixel with the largest share (its values are the ``*_single``
+    plot values the model uses). ``usable`` is that pixel's quality-mask result
+    on the pass date. The pair-level ``weight_coverage`` in ``pairs.csv`` is the
+    share of the plot covered by usable pixels.
+    """
+    cw = pd.read_csv(sio.WP0_INPUTS["crosswalk_hls"],
+                     usecols=["plot", "hls_pixel", "overlap_frac", "is_dominant"])
+    px = pd.read_csv(sio.OUT / "hls_v2_pixels.csv", parse_dates=["date"],
+                     usecols=["hls_pixel", "date", "product", "usable", "rejected_reason"]
+                     + INDICES)
+    keys = m[["date", "plot", "sat_date", "product"]]
+    out = (keys.merge(cw, on="plot", how="left")
+               .merge(px.rename(columns={"date": "sat_date"}),
+                      on=["hls_pixel", "sat_date", "product"], how="left"))
+    out["usable"] = out["usable"].fillna(False).astype(bool)
+    return out.sort_values(["date", "plot", "overlap_frac"], ascending=[True, True, False],
+                           ignore_index=True)
+
+
 def run(tol_days: int = TOL_DAYS,
         instrument_floor: str | None = INSTRUMENT_FLOOR) -> tuple[pd.DataFrame, dict]:
     g, h = load_ground(instrument_floor), load_satellite()
     m = add_features(match(g, h, tol_days))
     OUT.mkdir(exist_ok=True)
     m.to_csv(OUT / "pairs.csv", index=False)
+    pair_pixels(m).to_csv(OUT / "pair_pixels.csv", index=False)
     stats = {
         "n_pairs": int(len(m)),
         "n_plots": int(m["plot"].nunique()),

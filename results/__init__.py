@@ -124,13 +124,10 @@ def wood_in_winter_reading() -> dict:
 # --------------------------------------------------------------- the model
 
 
-def _cv(m: pd.DataFrame, name: str, regime: str = "known_plot",
-        target: str = "lai") -> tuple[np.ndarray, dict]:
+def _cv(m: pd.DataFrame, name: str, evaluation: str = "leave_campaign_out",
+        target: str = "lai", **kw) -> tuple[np.ndarray, dict]:
     from s8 import model as s8model
-    cols, plots = s8model.LADDER[name]
-    if regime == "new_plot":
-        plots = False
-    return s8model.cross_validate(s8model.build(m, cols, plots, target, regime))
+    return s8model.evaluate(m, name, target, evaluation, **kw)
 
 
 PLAIN_NAMES = {
@@ -139,17 +136,23 @@ PLAIN_NAMES = {
     "ndvi only": "NDVI only",
     "spectral only": "EVI2 + NDVI + NIRv",
     "spectral + calendar": "Satellite + date",
-    "plot id + calendar": "Date + which plot (no satellite)",
-    "spectral + calendar + plot id": "Satellite + date + which plot (the model)",
+    "plot offset + calendar": "Date + plot offset (no satellite)",
+    "spectral + calendar + plot offset": "Satellite + date + plot offset (the model)",
     "+ sza (rejected)": "The model + sun angle",
+}
+
+EVALUATION_NAMES = {
+    "leave_campaign_out": "leave-campaign-out",
+    "leave_year_out": "leave-year-out",
+    "leave_plot_out": "leave-plot-out",
 }
 
 
 def model_ladder() -> pd.DataFrame:
-    """Refit every model from the matched pairs and score it.
+    """Refit every model from the matched pairs and score it, LAI, leave-campaign-out.
 
-    Ridge regression, 5-fold cross-validation with folds grouped by field
-    campaign, so a field trip is never split between training and testing.
+    Ridge regression. Each round hides one field campaign and trains on the
+    other 91, so a field trip is never split between training and testing.
     Sorted best first.
     """
     from s8 import data as s8data, model as s8model
@@ -158,56 +161,151 @@ def model_ladder() -> pd.DataFrame:
     for name in s8model.LADDER:
         _, s = _cv(m, name)
         rows.append({"model": PLAIN_NAMES[name], "inputs": name,
-                     "r2": s["r2"], "rmse_lai": s["rmse"], "pairs": s["n"]})
+                     "r2": s["r2"], "rmse_lai": s["rmse"], "pearson_r": s["pearson_r"],
+                     "pairs": s["n"]})
     t = pd.DataFrame(rows).sort_values("r2", ascending=False, ignore_index=True)
     t.index = t.index + 1
     return t
 
 
 def main_scores() -> pd.DataFrame:
-    """The three scores that matter, refit from the matched pairs.
+    """The model and the date-only baseline, scored on LAI and PAI in all three evaluations.
 
-    1. A plot that was measured on other dates, on a date nobody visited.
-    2. A plot that was never measured (folds grouped by plot, no plot term).
-       Scored on raw PAI: LAI here is PAI minus the plot's own lowest reading,
-       which a plot nobody has visited does not have.
-    3. The baseline: the date alone, no satellite.
-    4. Row 1 scored on PAI, to compare like with like against row 2.
+    Evaluations (defined in ``s8.model``):
 
-    ``rmse`` and ``bias`` are in the units of ``target``.
+    1. leave-campaign-out: one field campaign hidden per round (92 rounds).
+       Every plot keeps its plot offset.
+    2. leave-year-out: one calendar year hidden per round (11 rounds).
+    3. leave-plot-out: one plot hidden per round (37 rounds).
+       Version A: trained without plot offsets.
+       Version B: trained with the other plots' offsets; the held-out plot
+       gets their average.
+       LAI: predicted PAI minus the average lowest PAI of the training plots,
+       scored against the held-out plot's actual LAI.
+
+    ``rmse``, ``mae`` and ``bias`` (prediction minus truth) are in the units of
+    ``target``.
     """
     from s8 import data as s8data, model as s8model
     m = s8data.load_pairs()
-    rows = [("Known plot, new date", s8model.CHOSEN, "known_plot", "lai"),
-            ("Never-measured plot", "spectral + calendar", "new_plot", "pai"),
-            ("Baseline: date only", "calendar only", "known_plot", "lai"),
-            ("Known plot, new date", s8model.CHOSEN, "known_plot", "pai")]
+    model, base = PLAIN_NAMES[s8model.CHOSEN], PLAIN_NAMES["calendar only"]
+    rows = [("leave_campaign_out", "", model, s8model.CHOSEN, None),
+            ("leave_year_out", "", model, s8model.CHOSEN, None),
+            ("leave_plot_out", "A", "Satellite + date (no plot offset)", s8model.CHOSEN, False),
+            ("leave_plot_out", "B", model + ", held-out plot at average offset",
+             s8model.CHOSEN, True),
+            ("leave_campaign_out", "", base, "calendar only", None),
+            ("leave_year_out", "", base, "calendar only", None),
+            ("leave_plot_out", "A", base, "calendar only", None)]
     out = []
-    for label, name, regime, target in rows:
-        _, s = _cv(m, name, regime, target)
-        out.append({"question": label, "target": target, "r2": s["r2"],
-                    "rmse": s["rmse"], "bias": s["bias"], "pairs": s["n"],
-                    "groups_held_out": s["n_groups"]})
+    for evaluation, version, label, name, offsets in rows:
+        for target in s8model.TARGETS:
+            _, s = _cv(m, name, evaluation, target, offsets=offsets)
+            out.append({"evaluation": EVALUATION_NAMES[evaluation], "version": version,
+                        "model": label, "target": target,
+                        **{k: s[k] for k in ("r2", "rmse", "mae", "bias", "pearson_r")},
+                        "pairs": s["n"], "rounds": s["rounds"]})
     t = pd.DataFrame(out)
     t.index = t.index + 1
     return t
 
 
+def campaign_block_check() -> pd.DataFrame:
+    """Leave-campaign-out with 1, 2 or 3 adjacent campaigns hidden per round, and leave-year-out.
+
+    The model with plot offsets. If neighbouring campaigns in training were
+    doing the work, the score would fall as more of them are hidden.
+    """
+    from s8 import data as s8data, model as s8model
+    m = s8data.load_pairs()
+    out = []
+    cases = [(f"{n} adjacent campaign{'s' if n > 1 else ''}", "leave_campaign_out", n)
+             for n in s8model.CAMPAIGN_BLOCKS] + [("1 year", "leave_year_out", 1)]
+    for label, evaluation, block in cases:
+        row = {"hidden_per_round": label}
+        for target in s8model.TARGETS:
+            _, s = _cv(m, s8model.CHOSEN, evaluation, target, block=block)
+            row["rounds"] = s["rounds"]
+            row[f"r2_{target}"], row[f"rmse_{target}"] = s["r2"], s["rmse"]
+        out.append(row)
+    t = pd.DataFrame(out)
+    t.index = t.index + 1
+    return t
+
+
+def shared_pixels() -> pd.DataFrame:
+    """The 30 m pixels that cover more than one plot."""
+    from s1 import io as sio
+    cw = pd.read_csv(sio.WP0_INPUTS["crosswalk_hls"])
+    cw = cw.sort_values(["hls_pixel", "plot"])
+    cw["share"] = cw["plot"] + " " + cw["overlap_frac"].map("{:.2f}".format)
+    t = (cw.groupby("hls_pixel")
+           .agg(n_plots=("plot", "nunique"),
+                plot_and_share_of_plot=("share", ", ".join))
+           .query("n_plots > 1").reset_index())
+    t.index = t.index + 1
+    return t
+
+
+def shared_pixel_check() -> pd.DataFrame:
+    """Leave-plot-out, with and without the held-out plot's pixel-sharing neighbours in training.
+
+    A neighbour is a plot that shares at least one 30 m pixel with the
+    held-out plot (``shared_pixels()``). Training on it lets the model see
+    part of the held-out plot's satellite signal.
+    """
+    from s8 import data as s8data, model as s8model
+    m = s8data.load_pairs()
+    out = []
+    for version, offsets in (("A", False), ("B", True)):
+        for excl in (False, True):
+            row = {"version": version, "neighbours_in_training": not excl}
+            for target in s8model.TARGETS:
+                _, s = _cv(m, s8model.CHOSEN, "leave_plot_out", target,
+                           offsets=offsets, exclude_neighbours=excl)
+                row[f"r2_{target}"], row[f"rmse_{target}"] = s["r2"], s["rmse"]
+            out.append(row)
+    t = pd.DataFrame(out)
+    t.index = t.index + 1
+    return t
+
+
+def pair_pixel_coverage() -> pd.DataFrame:
+    """How the satellite value of each pair was made, summarised.
+
+    Per pair: pixels covering the plot, pixels usable on the pass date, and
+    the share of the plot covered by usable pixels (``weight_coverage``). The
+    per-pixel detail is ``s8/out/pair_pixels.csv`` (one row per pair and
+    pixel), written by ``python -m s8 build``.
+    """
+    from s8 import data as s8data
+    m = s8data.load_pairs()
+    m["coverage_band"] = pd.cut(m["weight_coverage"], [-0.01, 0.5, 0.999, 1.0],
+                                labels=["under half", "half to almost all", "all"])
+    m["n_pixels_touched"] = m["n_pixels_touched"].astype(int)
+    t = (m.groupby(["n_pixels_touched", "coverage_band"], observed=False)
+           .size().unstack(fill_value=0))
+    t.columns = [f"plot covered by usable pixels: {c}" for c in t.columns]
+    t["pairs"] = t.sum(axis=1)
+    t = t.reset_index().rename(columns={"n_pixels_touched": "pixels_covering_plot"})
+    t.index = t.index + 1
+    return t
+
+
 def random_forest_check(seed: int = 0) -> pd.DataFrame:
-    """Ridge regression against a random forest, same inputs, same campaign-grouped folds.
+    """Ridge regression against a random forest, same inputs, LAI, leave-campaign-out.
 
     The forest uses 300 trees and a fixed seed so the result repeats.
     """
     from sklearn.ensemble import RandomForestRegressor
-    from sklearn.model_selection import GroupKFold
     from sklearn.metrics import r2_score
     from s8 import data as s8data, model as s8model
     m = s8data.load_pairs()
     cols, plots = s8model.LADDER[s8model.CHOSEN]
-    d = s8model.build(m, cols, plots, "lai", "known_plot")
+    d = s8model.build(m, cols, plots, "lai", "leave_campaign_out")
     ridge = s8model.cross_validate(d)[1]["r2"]
     pred = np.full(len(d.y), np.nan)
-    for tr, te in GroupKFold(s8model.N_SPLITS).split(d.X, d.y, d.groups):
+    for tr, te in s8model.rounds(d):
         rf = RandomForestRegressor(n_estimators=300, random_state=seed, n_jobs=-1)
         pred[te] = rf.fit(d.X[tr], d.y[tr]).predict(d.X[te])
     t = pd.DataFrame([{"model": "ridge regression (used)", "r2": ridge},
@@ -221,7 +319,7 @@ def predictions() -> pd.DataFrame:
     from s8 import data as s8data, model as s8model
     m = s8data.load_pairs()
     cols, _ = s8model.LADDER[s8model.CHOSEN]
-    sub = m.dropna(subset=cols + ["lai"]).copy()
+    sub = m.dropna(subset=cols + ["lai", "pai"]).copy()
     sub["predicted_lai"], _ = _cv(sub, s8model.CHOSEN)
     sub["error"] = sub["predicted_lai"] - sub["lai"]
     sub["season"] = pd.cut(sub["doy"], SEASON_BOUNDS, labels=SEASONS)
@@ -272,10 +370,7 @@ def five_number_summaries() -> pd.DataFrame:
     """
     from s8 import data as s8data
     m = s8data.load_pairs()
-    c = pd.read_csv(S1_OUT / "hf365_v2_candidate.csv", parse_dates=["date"],
-                    usecols=["plot", "date", "product", "n_pixels_touched", "n_pixels_usable"])
-    j = m.merge(c.rename(columns={"date": "sat_date"}), on=["plot", "sat_date", "product"],
-                how="left", validate="many_to_one")
+    j = m      # pairs.csv carries n_pixels_touched and n_pixels_usable
     rows = [("days apart, per pair", m["days_apart"].abs()),
             ("satellite date minus ground date, days", (m["sat_date"] - m["date"]).dt.days),
             ("cells a plot touches, per plot", j.drop_duplicates("plot")["n_pixels_touched"]),
@@ -295,7 +390,7 @@ def skill_by_season() -> pd.DataFrame:
     t = s8model.season_skill(s8data.load_pairs())
     t = t.pivot(index="season", columns="features", values="r2").loc[SEASONS]
     t = t.rename(columns={"spectral + calendar": "satellite + date",
-                          s8model.CHOSEN: "satellite + date + which plot"})
+                          s8model.CHOSEN: "satellite + date + plot offset"})
     t.columns.name = None
     t["spread_of_lai_in_season"] = (
         s8model.season_skill(s8data.load_pairs())
@@ -322,7 +417,8 @@ def forecast_by_horizon() -> pd.DataFrame:
         row = {"days_ahead": int(h)}
         for ref, (cols, plots) in s8fc.REFERENCES.items():
             sub = m.dropna(subset=cols + ["lai"])
-            _, s = s8model.cross_validate(s8model.build(sub, cols, plots, "lai", "known_plot"))
+            _, s = s8model.cross_validate(
+                s8model.build(sub, cols, plots, "lai", "leave_campaign_out"))
             row[names[ref]] = s["r2"]
         rows.append(row)
     t = pd.DataFrame(rows)
@@ -346,7 +442,7 @@ def rejected_inputs() -> pd.DataFrame:
         j, _, _ = s8f.modis_joined(m)
         base_cols = s8model.SPECTRAL + s8model.CALENDAR
         fit = lambda cols: s8model.cross_validate(
-            s8model.build(j, cols, True, "lai", "known_plot"))[1]["r2"]
+            s8model.build(j, cols, True, "lai", "leave_campaign_out"))[1]["r2"]
         rows.append({"input": "MODIS LAI and FPAR", "pairs": len(j),
                      "r2_without": fit(base_cols),
                      "r2_with": fit(base_cols + ["modis_lai", "modis_fpar"])})
@@ -476,11 +572,13 @@ def linearity_check() -> pd.DataFrame:
 
 SCORECARD = [
     # (what, function, how to read the value)
-    ("Known plot, new date: R²", "main_scores", lambda: main_scores().loc[1, "r2"]),
-    ("Known plot, new date: RMSE (LAI)", "main_scores", lambda: main_scores().loc[1, "rmse"]),
-    ("Never-measured plot (PAI): R²", "main_scores", lambda: main_scores().loc[2, "r2"]),
-    ("Known plot, new date (PAI): R²", "main_scores", lambda: main_scores().loc[4, "r2"]),
-    ("Date only, no satellite: R²", "main_scores", lambda: main_scores().loc[3, "r2"]),
+    ("Leave-campaign-out, LAI: R²", "main_scores", lambda: main_scores().loc[1, "r2"]),
+    ("Leave-campaign-out, LAI: RMSE", "main_scores", lambda: main_scores().loc[1, "rmse"]),
+    ("Leave-year-out, LAI: R²", "main_scores", lambda: main_scores().loc[3, "r2"]),
+    ("Leave-plot-out (A), LAI: R²", "main_scores", lambda: main_scores().loc[5, "r2"]),
+    ("Leave-plot-out (A), PAI: R²", "main_scores", lambda: main_scores().loc[6, "r2"]),
+    ("Date only, no satellite, leave-campaign-out, LAI: R²", "main_scores",
+     lambda: main_scores().loc[9, "r2"]),
     ("Matched ground-satellite pairs", "matched_pairs", lambda: matched_pairs()["pairs"]),
     ("Plots in the pairs", "matched_pairs", lambda: matched_pairs()["plots"]),
     ("Field campaigns in the pairs", "matched_pairs", lambda: matched_pairs()["field_campaigns"]),

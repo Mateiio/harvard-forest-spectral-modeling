@@ -30,12 +30,12 @@ def cmd_build(args) -> int:
 def cmd_fit(args) -> int:
     from s8 import model
     ladder, summary = model.run()
-    shown = ["target", "features", "regime", "r2", "rmse", "n"]
+    shown = ["target", "features", "evaluation", "r2", "rmse", "pearson_r", "n", "rounds"]
     print(ladder[ladder["target"] == "lai"][shown].to_string(index=False))
     print("\nchosen:", summary["chosen"])
-    print("known plot, new date :", summary["known_plot"])
-    print("known plot (pai)     :", summary["known_plot_pai"])
-    print("new plot (pai)       :", summary["new_plot"])
+    for k, v in summary.items():
+        if k.startswith("leave_"):
+            print(f"{k:28s}: {v}")
     return 0
 
 
