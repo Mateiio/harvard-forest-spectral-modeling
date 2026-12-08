@@ -41,7 +41,9 @@ half the pairs.
 
 **The target is derived, not observed.** HF069 measures plant area index -- the
 instrument cannot tell a leaf from a branch. S8's LAI is ``PAI - min(PAI)`` per
-plot, WP0's ``lai_subtractive_fx``. Both series are fitted and reported, because
+plot, with the minimum taken over the LAI-2200 readings only (2015 on; see
+``s8.data``). A plot never measured has no minimum, so that case is scored on
+PAI. Both series are fitted and reported, because
 with plot dummies in the model they differ only by a constant the dummies
 already absorb, and saying so is cheaper than letting a reader assume otherwise.
 """

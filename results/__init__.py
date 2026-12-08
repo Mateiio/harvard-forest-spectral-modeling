@@ -169,18 +169,24 @@ def main_scores() -> pd.DataFrame:
 
     1. A plot that was measured on other dates, on a date nobody visited.
     2. A plot that was never measured (folds grouped by plot, no plot term).
+       Scored on raw PAI: LAI here is PAI minus the plot's own lowest reading,
+       which a plot nobody has visited does not have.
     3. The baseline: the date alone, no satellite.
+    4. Row 1 scored on PAI, to compare like with like against row 2.
+
+    ``rmse`` and ``bias`` are in the units of ``target``.
     """
     from s8 import data as s8data, model as s8model
     m = s8data.load_pairs()
-    rows = [("Known plot, new date", s8model.CHOSEN, "known_plot"),
-            ("Never-measured plot", "spectral + calendar", "new_plot"),
-            ("Baseline: date only", "calendar only", "known_plot")]
+    rows = [("Known plot, new date", s8model.CHOSEN, "known_plot", "lai"),
+            ("Never-measured plot", "spectral + calendar", "new_plot", "pai"),
+            ("Baseline: date only", "calendar only", "known_plot", "lai"),
+            ("Known plot, new date", s8model.CHOSEN, "known_plot", "pai")]
     out = []
-    for label, name, regime in rows:
-        _, s = _cv(m, name, regime)
-        out.append({"question": label, "r2": s["r2"], "rmse_lai": s["rmse"],
-                    "bias_lai": s["bias"], "pairs": s["n"],
+    for label, name, regime, target in rows:
+        _, s = _cv(m, name, regime, target)
+        out.append({"question": label, "target": target, "r2": s["r2"],
+                    "rmse": s["rmse"], "bias": s["bias"], "pairs": s["n"],
                     "groups_held_out": s["n_groups"]})
     t = pd.DataFrame(out)
     t.index = t.index + 1
@@ -471,8 +477,9 @@ def linearity_check() -> pd.DataFrame:
 SCORECARD = [
     # (what, function, how to read the value)
     ("Known plot, new date: R²", "main_scores", lambda: main_scores().loc[1, "r2"]),
-    ("Known plot, new date: RMSE (LAI)", "main_scores", lambda: main_scores().loc[1, "rmse_lai"]),
-    ("Never-measured plot: R²", "main_scores", lambda: main_scores().loc[2, "r2"]),
+    ("Known plot, new date: RMSE (LAI)", "main_scores", lambda: main_scores().loc[1, "rmse"]),
+    ("Never-measured plot (PAI): R²", "main_scores", lambda: main_scores().loc[2, "r2"]),
+    ("Known plot, new date (PAI): R²", "main_scores", lambda: main_scores().loc[4, "r2"]),
     ("Date only, no satellite: R²", "main_scores", lambda: main_scores().loc[3, "r2"]),
     ("Matched ground-satellite pairs", "matched_pairs", lambda: matched_pairs()["pairs"]),
     ("Plots in the pairs", "matched_pairs", lambda: matched_pairs()["plots"]),

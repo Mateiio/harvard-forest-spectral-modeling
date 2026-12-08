@@ -13,9 +13,11 @@ needs_outputs = pytest.mark.skipif(
 @needs_outputs
 def test_main_scores_match_the_readme():
     s = results.main_scores()
-    assert s.loc[1, "r2"] == 0.8977 and s.loc[1, "rmse_lai"] == 0.4111
-    assert s.loc[2, "r2"] == 0.8629
-    assert s.loc[3, "r2"] == 0.7211
+    assert list(s["target"]) == ["lai", "pai", "lai", "pai"]
+    assert s.loc[1, "r2"] == 0.8972 and s.loc[1, "rmse"] == 0.4112
+    assert s.loc[2, "r2"] == 0.8078
+    assert s.loc[3, "r2"] == 0.7236
+    assert s.loc[4, "r2"] == 0.9058
 
 
 @needs_outputs

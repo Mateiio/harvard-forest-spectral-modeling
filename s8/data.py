@@ -21,6 +21,11 @@ Four matching decisions, each with a measured reason:
 The instrument floor defaults to 2015. LAI-2000 runs to 2014-11-04 and LAI-2200
 from 2015-04-17 with no overlap period, so anything earlier sits on the far side
 of a calibration break for 392 extra pairs.
+
+The target ``lai = pai - pai_min``, with ``pai_min`` the plot's lowest reading
+*after* the instrument floor. The minimum is taken here, not from WP0's
+``lai_subtractive_fx``, because that column's minimum spans the whole record
+and so reaches back into the LAI-2000 years this table drops.
 """
 
 from __future__ import annotations
@@ -41,14 +46,19 @@ INDICES = ["evi2", "ndvi", "nirv"]
 
 
 def load_ground(instrument_floor: str | None = INSTRUMENT_FLOOR) -> pd.DataFrame:
-    """WP0's cleaned HF069, with the woody correction already carried."""
+    """WP0's cleaned HF069 after the instrument floor, with ``lai`` and ``pai_min``.
+
+    ``pai_min`` is the plot's lowest PAI over the readings kept here (after the
+    floor), so the woody offset never comes from the other instrument.
+    """
     g = pd.read_csv(sio.WP0_INPUTS["field_lai"], parse_dates=["date"])
     keep = ["date", "plot", "pai", "se", "n_reps", "campaign_id", "year", "doy",
-            "instrument", "lai_subtractive_fx", "lai_subtractive_py"]
+            "instrument"]
     g = g[[c for c in keep if c in g.columns]].dropna(subset=["pai"])
-    g = g.rename(columns={"lai_subtractive_fx": "lai"})
     if instrument_floor:
-        g = g[g["date"] >= pd.Timestamp(instrument_floor)]
+        g = g[g["date"] >= pd.Timestamp(instrument_floor)].copy()
+    g["pai_min"] = g.groupby("plot")["pai"].transform("min")
+    g["lai"] = g["pai"] - g["pai_min"]
     return g.sort_values(["date", "plot"], ignore_index=True)
 
 

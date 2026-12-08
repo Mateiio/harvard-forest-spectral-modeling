@@ -70,8 +70,12 @@ forest has no leaves, so whatever it reads then is the woody part. Subtract each
 minimum and what remains is roughly leaf:
 
 ```
-LAI = PAI − (that plot's minimum PAI)
+LAI = PAI − (that plot's minimum PAI, from 2015 on)
 ```
+
+The minimum is taken over the LAI-2200 readings only (2015 on), the same years the model
+uses, so it never comes from the older instrument. A plot nobody has measured has no
+minimum, so that case is scored on PAI instead.
 
 This is a defensible estimate, not a measurement. The foundation package ships four
 variants and deliberately picks none; the model uses the per-plot subtractive one. Every

@@ -34,7 +34,8 @@ def cmd_fit(args) -> int:
     print(ladder[ladder["target"] == "lai"][shown].to_string(index=False))
     print("\nchosen:", summary["chosen"])
     print("known plot, new date :", summary["known_plot"])
-    print("new plot             :", summary["new_plot"])
+    print("known plot (pai)     :", summary["known_plot_pai"])
+    print("new plot (pai)       :", summary["new_plot"])
     return 0
 
 

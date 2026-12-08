@@ -217,11 +217,11 @@ def f06_ridge_beats_the_forest() -> F:
 def f07_two_regimes() -> F:
     m = _pairs()
     known = _score(m, *s8model.LADDER[s8model.CHOSEN])
-    new = _score(m, s8model.SPECTRAL + s8model.CALENDAR, False, regime="new_plot")
+    new = _score(m, s8model.SPECTRAL + s8model.CALENDAR, False, "pai", "new_plot")
     vb = s8model.variance_budget(m)
     return F("S8-07", "The honest score depends on which question is asked",
              f"known plot on a new date R2 {known['r2']:.4f} (RMSE {known['rmse']:.3f}, "
-             f"{known['n_groups']} campaign folds); a plot never measured R2 "
+             f"{known['n_groups']} campaign folds); a plot never measured, scored on PAI, R2 "
              f"{new['r2']:.4f} (RMSE {new['rmse']:.3f}, {new['n_groups']} plot folds). "
              f"A static per-plot offset holds {100 * vb['static_plot_frac']:.1f} % of "
              f"the target's variance",
@@ -365,7 +365,7 @@ def to_markdown(fs: list[F]) -> str:
          f"{s['chosen']}, ridge alpha {s['alpha']}.", "",
          f"**Headline:** R2 {s['known_plot']['r2']:.3f} / RMSE "
          f"{s['known_plot']['rmse']:.3f} for a known plot on a new date; "
-         f"R2 {s['new_plot']['r2']:.3f} / RMSE {s['new_plot']['rmse']:.3f} for a "
+         f"R2 {s['new_plot']['r2']:.3f} / RMSE {s['new_plot']['rmse']:.3f} PAI for a "
          f"plot never measured; against a calendar-only baseline of R2 "
          f"{s['baseline_calendar_only']['r2']:.3f}.", ""]
     for sec, ids in SECTIONS.items():

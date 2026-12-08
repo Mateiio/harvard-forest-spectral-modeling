@@ -7,6 +7,8 @@
                 appeared in training on other dates, so its offset is learnable.
 ``new_plot``    dummies out, folds grouped by plot. Answers "what is the leaf
                 area at a plot never measured?" The held-out plot is unseen.
+                Scored on raw ``pai`` only: ``lai = pai - pai_min`` needs the
+                plot's own minimum, which an unvisited plot does not have.
 
 Reporting one number without saying which regime produced it is the easiest way
 to overstate this model, so both are always written.
@@ -69,8 +71,14 @@ class Design:
     names: list[str] = field(default_factory=list)
 
 
+#: (target, regime) pairs that cannot be scored honestly.
+INVALID = {("lai", "new_plot")}
+
+
 def build(m: pd.DataFrame, cols: list[str], plots: bool, target: str,
           regime: str) -> Design:
+    if (target, regime) in INVALID:
+        raise ValueError("lai needs the held-out plot's own pai_min; score new_plot on pai")
     m = m.dropna(subset=cols + [target])
     blocks, names = [m[cols].to_numpy(float)], list(cols)
     if plots:
@@ -104,6 +112,8 @@ def run_ladder(m: pd.DataFrame) -> pd.DataFrame:
             for regime in ("known_plot", "new_plot"):
                 if plots and regime == "new_plot":
                     continue        # a dummy for an unseen plot is meaningless
+                if (target, regime) in INVALID:
+                    continue
                 d = build(m, cols, plots, target, regime)
                 _, s = cross_validate(d)
                 rows.append({"target": target, "features": name, "regime": regime,
@@ -192,13 +202,15 @@ def run() -> tuple[pd.DataFrame, dict]:
 
     summary = {
         "chosen": CHOSEN, "alpha": ALPHA,
-        "target": "lai (= pai - min pai per plot, WP0 lai_subtractive_fx)",
+        "target": "lai (= pai - min pai per plot, minimum over readings from 2015 on); "
+                  "new_plot is scored on pai",
         "n_pairs": int(len(m)), "n_plots": int(m["plot"].nunique()),
         "n_campaigns": int(m["campaign_id"].nunique()),
         "window": [str(m["date"].min().date()), str(m["date"].max().date())],
         "known_plot": chosen,
         "new_plot": cross_validate(
-            build(m, SPECTRAL + CALENDAR, False, "lai", "new_plot"))[1],
+            build(m, SPECTRAL + CALENDAR, False, "pai", "new_plot"))[1],
+        "known_plot_pai": cross_validate(build(m, cols, plots, "pai", "known_plot"))[1],
         "baseline_calendar_only": cross_validate(
             build(m, CALENDAR, False, "lai", "known_plot"))[1],
         "variance_budget": variance_budget(m),
