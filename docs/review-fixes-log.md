@@ -213,3 +213,30 @@ Model error grows over time on 31 of 37 plots.
 3. Sentinel-2 has about 0.03 to 0.04 higher RMSE than Landsat in both periods.
 4. With the bias removed, 2021 to 2025 still has higher RMSE (0.418 against 0.366), in line with its smaller LAI spread and fewer peak-season pairs.
 5. Not decided: whether to add a year term (it assumes the decline continues), and whether the decline is canopy change or a change in the ground measurement.
+
+## New step (not in the review's nine steps): why ground LAI falls (branch `scores-by-year-sensor`, folder `issues/ground_decline/`)
+
+**Question.** Review step 3 found peak ground LAI falling about 0.056 per year from 2015 while EVI2 and NDVI stay flat. Where is the decline, and is it the canopy or the measurement?
+
+**Changed**
+
+1. New side package [issues/ground_decline/](../issues/ground_decline/README.md), separate from the main packages: `inputs.py` (two extra HF069 tables, litterfall and tree census, with download URLs and checksums), `analysis.py` (ten tables), `python -m issues.ground_decline fetch|check|run`. Writes only to its own `out/`.
+2. [tests/test_ground_decline.py](../tests/test_ground_decline.py): 3 tests; 11 of 11 pass in total.
+3. README: one paragraph pointing to `issues/`.
+
+**Numbers** (2015-2025; hemlock-rich = hemlock over 20% of live basal area in the 2015 census, 8 plots)
+
+| Quantity | Hemlock-rich | Other plots |
+|---|---|---|
+| Winter PAI, 2015-16 → 2024-25 | 3.15 → 2.42 (−0.088/yr, p < 0.0001) | 1.40 → 1.37 (−0.005/yr, p = 0.31) |
+| Peak PAI, 2015-16 → 2024-25 | 5.26 → 4.85 (−0.074/yr, p = 0.016) | 4.60 → 4.25 (−0.040/yr, p = 0.047) |
+| Leaf litter per plot, 2015 → 2024 / 2025 | 98.7 → 95.7 / 108.0 g | 123.4 → 129.4 / 127.6 g |
+| Model error slope (prediction − ground) | +0.071 LAI/yr | +0.033 LAI/yr |
+| Leafless-scene EVI2, hemlock-rich minus other | −0.0032/yr (p = 0.02) | |
+
+All plots: winter PAI −0.024/yr (p = 0.0004), peak −0.045/yr (p = 0.04), leaf part −0.033/yr (p = 0.14). Peak PAI rose 0.045/yr in 1998-2014 (LAI-2000) and falls 0.050/yr in 2015-2025 (LAI-2200). Live basal area steady; hemlock basal area grows to 2020.
+
+**Conclusions**
+
+1. Hemlock-rich plots: foliage loss on standing hemlocks; seen by the satellite in leafless scenes, hidden in summer.
+2. Other plots: peak PAI falls while leaf litter does not; points to the ground measurement, not proven. Question sent to Harvard Forest.
