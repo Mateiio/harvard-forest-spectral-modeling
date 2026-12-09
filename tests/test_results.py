@@ -57,3 +57,14 @@ def test_model_comparison_is_complete():
     c = results.model_comparison()
     assert len(c) == 32
     assert c["model"].nunique() == 4
+
+
+@needs_outputs
+def test_scores_by_year_and_sensor():
+    p = results.skill_by_period().set_index("period")
+    assert (p.loc["2015 to 2020", "rmse"], p.loc["2021 to 2025", "rmse"]) == (0.3773, 0.4489)
+    assert (p.loc["2015 to 2020", "bias"], p.loc["2021 to 2025", "bias"]) == (-0.1186, 0.1171)
+    assert results.skill_by_year()["pairs"].sum() == 2894
+    assert results.skill_by_sensor()["pairs"].sum() == 2 * 2894
+    d = results.ground_satellite_drift().set_index("quantity")["slope_per_year"]
+    assert d["model error (prediction - ground), all seasons"] == 0.0421

@@ -88,6 +88,11 @@ CALENDAR = ["sin_doy", "cos_doy", "doy"]
 SPECTRAL = ["evi2", "ndvi", "nirv"]
 EVALUATIONS = ["leave_campaign_out", "leave_year_out", "leave_plot_out"]
 CAMPAIGN_BLOCKS = [1, 2, 3]
+SEASON_BINS = [0, 120, 160, 250, 300, 366]          # day of year
+SEASON_LABELS = ["winter", "green-up", "peak", "senescence", "late"]
+#: Last MODIS date. Scores "before and after 2020" split here because the MODIS
+#: comparison (``results.rejected_inputs``) only reaches pairs up to this date.
+PERIOD_SPLIT = "2020-12-26"
 
 #: The ladder every run reports. The bool toggles the plot offsets.
 LADDER: dict[str, tuple[list[str], bool]] = {
@@ -309,20 +314,57 @@ def season_skill(m: pd.DataFrame, target: str = "lai") -> pd.DataFrame:
     once the canopy closes, and without plot offsets the model has little skill
     there.
     """
-    bins = [0, 120, 160, 250, 300, 366]
-    labels = ["winter", "green-up", "peak", "senescence", "late"]
     rows = []
     for name in ("spectral + calendar", CHOSEN):
         cols, _ = LADDER[name]
         sub = m.dropna(subset=cols + [target, "pai"]).copy()
         sub["pred"], _ = evaluate(sub, name, target, "leave_campaign_out")
-        sub["season"] = pd.cut(sub["doy"], bins, labels=labels)
+        sub["season"] = pd.cut(sub["doy"], SEASON_BINS, labels=SEASON_LABELS)
         for s, part in sub.groupby("season", observed=True):
             rows.append({"features": name, "season": str(s), "n": len(part),
                          "r2": round(float(r2_score(part[target], part["pred"])), 4),
                          "rmse": round(float(np.sqrt(((part[target] - part["pred"]) ** 2)
                                                      .mean())), 4),
                          "target_sd": round(float(part[target].std()), 4)})
+    return pd.DataFrame(rows)
+
+
+def predictions(m: pd.DataFrame, target: str = "lai",
+                evaluation: str = "leave_campaign_out", extra: list[str] | None = None
+                ) -> pd.DataFrame:
+    """Every pair with the chosen model's prediction from the round that hid it.
+
+    Adds ``season``, ``period`` (split at ``PERIOD_SPLIT``) and ``t_year`` (decimal
+    year). ``extra`` appends inputs to the chosen model, for what-if checks only.
+    """
+    cols, offsets = LADDER[CHOSEN]
+    m = m.copy()
+    m["t_year"] = pd.to_datetime(m["date"]).dt.year + (m["doy"] - 1) / 365
+    cols = cols + (extra or [])
+    sub = m.dropna(subset=cols + [target, "pai"]).copy()
+    sub["pred"], _ = cross_validate(build(sub, cols, offsets, target, evaluation))
+    sub["season"] = pd.cut(sub["doy"], SEASON_BINS, labels=SEASON_LABELS).astype(str)
+    sub["period"] = np.where(pd.to_datetime(sub["date"]) <= PERIOD_SPLIT,
+                             "2015 to 2020", "2021 to 2025")
+    return sub
+
+
+def skill_by(sub: pd.DataFrame, by: str | list[str], target: str = "lai") -> pd.DataFrame:
+    """Scores of ``predictions()`` output within each group, with what could explain them.
+
+    ``target_sd`` matters: R² falls when the spread of the target falls, even at the
+    same RMSE. ``peak_share`` and ``sentinel2_share`` show the season and sensor mix.
+    """
+    rows = []
+    for key, g in sub.groupby(by, sort=True):
+        key = key if isinstance(key, tuple) else (key,)
+        rows.append({**dict(zip([by] if isinstance(by, str) else by, key)),
+                     "pairs": len(g), "campaigns": g["campaign_id"].nunique(),
+                     **scores(g[target].to_numpy(float), g["pred"].to_numpy(float)),
+                     "target_sd": round(float(g[target].std()), 4),
+                     "peak_share": round(float((g["season"] == "peak").mean()), 3),
+                     "sentinel2_share": round(float((g["product"] == "S30").mean()), 3),
+                     "mean_days_apart": round(float(g["days_apart"].abs().mean()), 2)})
     return pd.DataFrame(rows)
 
 

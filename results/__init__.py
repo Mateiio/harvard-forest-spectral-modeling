@@ -418,6 +418,106 @@ def skill_by_season() -> pd.DataFrame:
     return t
 
 
+@functools.lru_cache(maxsize=None)
+def _predictions(target: str = "lai", evaluation: str = "leave_campaign_out",
+                 extra: tuple[str, ...] = ()) -> pd.DataFrame:
+    from s8 import data as s8data, model as s8model
+    return s8model.predictions(s8data.load_pairs(), target, evaluation, list(extra) or None)
+
+
+def _numbered(t: pd.DataFrame) -> pd.DataFrame:
+    t = t.reset_index(drop=True)
+    t.index = t.index + 1
+    return t
+
+
+def skill_by_year(evaluation: str = "leave_campaign_out", target: str = "lai") -> pd.DataFrame:
+    """The chosen model's scores within each calendar year.
+
+    Bias is prediction minus truth. Read RMSE and bias first: R² also falls when the
+    year's spread of leaf area (``target_sd``) is small.
+    """
+    from s8 import model as s8model
+    return _numbered(s8model.skill_by(_predictions(target, evaluation), "year", target))
+
+
+def skill_by_period(evaluation: str = "leave_campaign_out", target: str = "lai") -> pd.DataFrame:
+    """2015 to 2020 against 2021 to 2025, split at the last MODIS date (2020-12-26)."""
+    from s8 import model as s8model
+    return _numbered(s8model.skill_by(_predictions(target, evaluation), "period", target))
+
+
+def skill_by_sensor(target: str = "lai") -> pd.DataFrame:
+    """Scores by satellite (Landsat 8, 9; Sentinel-2A, B, C) and by sensor within each period.
+
+    Leave-campaign-out. Sensors are tied to years (Landsat 9 from 2022, Sentinel-2C
+    only in 2025), so a sensor row also carries its years' bias; the period x sensor
+    rows separate the two.
+    """
+    from s8 import model as s8model
+    sub = _predictions(target, "leave_campaign_out").copy()
+    sub["sensor"] = sub["platform"].map({"L8": "Landsat 8", "L9": "Landsat 9",
+                                         "S2A": "Sentinel-2A", "S2B": "Sentinel-2B",
+                                         "S2C": "Sentinel-2C"})
+    sub["sensor family"] = np.where(sub["product"] == "S30", "Sentinel-2", "Landsat")
+    one = s8model.skill_by(sub, "sensor", target).rename(columns={"sensor": "group"})
+    two = s8model.skill_by(sub, ["period", "sensor family"], target)
+    two.insert(0, "group", two.pop("period") + ", " + two.pop("sensor family"))
+    return _numbered(pd.concat([one, two]))
+
+
+def ground_satellite_drift() -> pd.DataFrame:
+    """Does the gap between ground LAI and the satellite grow over time?
+
+    Slopes per year, fitted to one mean per field campaign (92 points, so repeated
+    readings on one trip are not counted as independent). Peak season is day 160
+    to 250, when the canopy is closed. The last row counts plots, not a slope.
+    """
+    from scipy.stats import linregress
+    sub = _predictions("lai", "leave_campaign_out").copy()
+    sub["error"] = sub["pred"] - sub["lai"]
+    rows = []
+
+    def slope(frame, col, what):
+        c = frame.groupby("campaign_id")[["t_year", col]].mean()
+        f = linregress(c["t_year"], c[col])
+        rows.append({"quantity": what, "slope_per_year": round(float(f.slope), 4),
+                     "p_value": round(float(f.pvalue), 4), "campaigns": len(c)})
+
+    slope(sub, "error", "model error (prediction - ground), all seasons")
+    peak = sub[sub["season"] == "peak"]
+    slope(peak, "lai", "ground LAI, peak season")
+    slope(peak, "evi2", "EVI2, peak season")
+    slope(peak, "ndvi", "NDVI, peak season")
+    slope(peak, "pred", "model prediction, peak season")
+    per_plot = sub.groupby("plot").apply(
+        lambda g: np.polyfit(g["t_year"], g["error"], 1)[0], include_groups=False)
+    rows.append({"quantity": f"plots whose model error grows over time "
+                             f"(of {len(per_plot)})",
+                 "slope_per_year": int((per_plot > 0).sum()), "p_value": np.nan,
+                 "campaigns": np.nan})
+    return _numbered(pd.DataFrame(rows))
+
+
+def year_term_check() -> pd.DataFrame:
+    """What-if: the chosen model plus a linear year term. Not part of the shipped model.
+
+    A year term lets the model follow the ground decline that the indices do not see
+    (``ground_satellite_drift``). It assumes the decline continues at the same rate,
+    which is a statement about the ground record, not something the satellite measures.
+    """
+    from s8 import model as s8model
+    rows = []
+    for evaluation in ("leave_campaign_out", "leave_year_out"):
+        for name, extra in (("chosen model", ()), ("chosen model + year term", ("t_year",))):
+            sub = _predictions("lai", evaluation, extra)
+            for period, g in [("all years", sub), *sub.groupby("period")]:
+                rows.append({"evaluation": EVALUATION_NAMES.get(evaluation, evaluation),
+                             "model": name, "years": period, "pairs": len(g),
+                             **s8model.scores(g["lai"].to_numpy(float), g["pred"].to_numpy(float))})
+    return _numbered(pd.DataFrame(rows))
+
+
 def forecast_by_horizon() -> pd.DataFrame:
     """Predicting a future date, from what was known h days earlier.
 

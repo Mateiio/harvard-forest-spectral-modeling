@@ -165,3 +165,51 @@ Ridge did not change: its chosen alpha was never 10,000. The other models moved 
 **Decision (user):** ship ridge, for simplicity and readable coefficients; report SVR, random forest and gradient boosting as a comparison. None beats ridge by more than 0.015 R² on LAI; on PAI under leave-plot-out the tree models beat it by up to 0.045 (random forest, version B: 0.8385 against 0.7931).
 
 **Docs updated to the current numbers:** README, docs/predicting-forest-leaf-area.md (scoring section rewritten for the three evaluations, model comparison table added, plot-offset claim corrected: added to the calendar it gives +0.045 R² against +0.143 for the indices), docs/recreating-the-results.md (`python -m s8 compare` added), s8/__init__.py, notebooks 00, 02 and 04 (markdown and saved outputs). docs/figures/model-ladder.svg still shows the old scores and the name "plot identity"; it has no generator in the repo.
+
+## Review step 3: scores by year and by satellite sensor (branch `scores-by-year-sensor`)
+
+**Question.** The model fitted and scored on pairs up to 2020-12-26 (the MODIS subset, `results.rejected_inputs`) gave R² 0.9370, against 0.8956 on all pairs (before review step 2: 0.9347 against 0.8977). Why are the later years worse?
+
+**Changed**
+
+1. [s8/model.py](../s8/model.py): `predictions()` (each pair's prediction from the round that hid it, with season, period and decimal year) and `skill_by()` (scores within groups, plus target spread, peak-season share, Sentinel-2 share, mean days apart). Season bounds are module constants `SEASON_BINS` and `SEASON_LABELS`; `PERIOD_SPLIT` = 2020-12-26.
+2. [results/__init__.py](../results/__init__.py): `skill_by_period()`, `skill_by_year()`, `skill_by_sensor()`, `ground_satellite_drift()`, `year_term_check()`.
+3. Notebook 02 §2.4: new subsection "Scores by year and by satellite"; §2.3 heading now "Three evaluations, three questions".
+4. docs/predicting-forest-leaf-area.md: paragraph on the early-low, late-high bias.
+5. tests/test_results.py: `test_scores_by_year_and_sensor`; 8 of 8 pass. 11 of 11 s8 findings reproduce.
+
+**Numbers** (chosen ridge model, leave-campaign-out, LAI; bias = prediction − ground)
+
+| Group | Pairs | R² | RMSE | Bias | LAI spread (SD) | Peak-season share |
+|---|---|---|---|---|---|---|
+| 2015 to 2020 | 1,459 | 0.9255 | 0.377 | −0.119 | 1.38 | 0.33 |
+| 2021 to 2025 | 1,435 | 0.8501 | 0.449 | +0.117 | 1.16 | 0.21 |
+| 2015 to 2020, Landsat | 882 | 0.9349 | 0.363 | −0.122 | 1.42 | 0.30 |
+| 2015 to 2020, Sentinel-2 | 577 | 0.9072 | 0.398 | −0.114 | 1.31 | 0.39 |
+| 2021 to 2025, Landsat | 664 | 0.8720 | 0.432 | +0.135 | 1.21 | 0.25 |
+| 2021 to 2025, Sentinel-2 | 771 | 0.8278 | 0.463 | +0.102 | 1.12 | 0.18 |
+
+| Slope per year, one mean per campaign | Slope | p |
+|---|---|---|
+| model error, all seasons | +0.042 | <0.0001 |
+| ground LAI, peak season | −0.056 | 0.0001 |
+| EVI2, peak season | −0.002 | 0.56 |
+| NDVI, peak season | −0.001 | 0.42 |
+| model prediction, peak season | −0.010 | 0.50 |
+
+Model error grows over time on 31 of 37 plots.
+
+| What-if: chosen model + linear year term | All years R² | 2015-2020 RMSE / bias | 2021-2025 RMSE / bias |
+|---|---|---|---|
+| leave-campaign-out, chosen model | 0.8956 | 0.377 / −0.119 | 0.449 / +0.117 |
+| leave-campaign-out, + year term | 0.9064 | 0.366 / −0.001 | 0.418 / −0.004 |
+| leave-year-out, chosen model | 0.8856 | 0.389 / −0.129 | 0.475 / +0.144 |
+| leave-year-out, + year term | 0.8983 | 0.374 / +0.003 | 0.442 / +0.039 |
+
+**Conclusions**
+
+1. The drop after 2020 is a drift between ground and satellite, not a sensor effect: within each period Landsat and Sentinel-2 have the same bias, and both flip sign.
+2. Ground peak LAI falls about 0.056 per year; the indices are flat. A model fitted to all years therefore reads low early and high late.
+3. Sentinel-2 has about 0.03 to 0.04 higher RMSE than Landsat in both periods.
+4. With the bias removed, 2021 to 2025 still has higher RMSE (0.418 against 0.366), in line with its smaller LAI spread and fewer peak-season pairs.
+5. Not decided: whether to add a year term (it assumes the decline continues), and whether the decline is canopy change or a change in the ground measurement.
