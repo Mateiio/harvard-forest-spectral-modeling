@@ -66,7 +66,7 @@ Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-0
 
 ### S8-06 · Ridge beats a random forest once rounds respect campaigns
 
-**Measured:** leave-campaign-out, LAI, settings tuned inside each round: ridge R2 0.8956 against random forest 0.8856 over 92 rounds; best of the four regressors: svr (0.9108)
+**Measured:** leave-campaign-out, LAI, settings tuned inside each round: ridge R2 0.8956 against random forest 0.8863 over 92 rounds; best of the four regressors: svr (0.9101)
 
 **Impact:** The earlier MODIS-target notebook found the forest ahead. That ordering came from splits that let it memorise date-specific patterns; grouped rounds remove the advantage.
 

@@ -74,12 +74,14 @@ MODEL_KINDS = ["ridge", "svr", "random_forest", "gradient_boosting"]
 
 #: Regressor and the settings tuned inside each round.
 GRIDS = {
-    "ridge": (lambda: Ridge(), {"alpha": list(np.logspace(-3, 3, 13))}),
-    "svr": (lambda: SVR(kernel="rbf"), {"C": [1, 3, 10, 30], "epsilon": [0.05, 0.2]}),
+    "ridge": (lambda: Ridge(), {"alpha": list(np.logspace(-3, 4, 15))}),
+    "svr": (lambda: SVR(kernel="rbf"), {"C": [0.1, 0.3, 1, 3, 10, 30],
+                                        "epsilon": [0.05, 0.1, 0.2, 0.4, 0.8]}),
     "random_forest": (lambda: RandomForestRegressor(n_estimators=300, random_state=0, n_jobs=1),
-                      {"min_samples_leaf": [1, 5, 20], "max_features": [0.5, 1.0]}),
+                      {"min_samples_leaf": [1, 3, 10], "max_features": [0.33, 0.5, 1.0]}),
     "gradient_boosting": (lambda: HistGradientBoostingRegressor(max_iter=300, random_state=0),
-                          {"learning_rate": [0.05, 0.1], "max_leaf_nodes": [15, 31]}),
+                          {"learning_rate": [0.01, 0.02, 0.05, 0.1],
+                           "max_leaf_nodes": [4, 8, 15, 31]}),
 }
 TARGETS = ["lai", "pai"]
 CALENDAR = ["sin_doy", "cos_doy", "doy"]

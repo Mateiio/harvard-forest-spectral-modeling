@@ -251,11 +251,17 @@ python -c "from s1 import archive_export as a; a.run()"   # 2 s
 ## Step 14. Fit the model
 
 ```
+python -m s8 build     # the ground-to-satellite pairs
+python -m s8 compare   # about 50 minutes on 32 cores; resumes if interrupted, --fresh to restart
 python -m s8 run
 ```
 
-7 seconds. Builds the ground-to-satellite pairs, scores eight models, scores forecasting at
-four horizons, then recomputes its own findings. This is where R² 0.898 comes from.
+`build` writes the pairs. `compare` scores ridge, SVR, random forest and gradient boosting in
+every evaluation and target, tuning each model's settings inside each round, and writes
+`s8/out/model_comparison.csv`; finding S8-06 reads it, so run it before `run`. `run` rebuilds
+the pairs, scores the model ladder in all three evaluations on LAI and PAI, scores
+forecasting at four horizons, then recomputes its own findings. This is where leave-campaign-out
+LAI R² 0.8956 comes from.
 
 ## Step 15. Regenerate every findings file
 
@@ -292,7 +298,8 @@ From the 2026-11-06 clean run:
 | `python -m s1 stage 0` | 1,198 granules, 7 checks PASS |
 | `s1.pipeline.run()` | 109,185 cell observations, 1,155 acquisitions, 46,200 plot rows, 14,406 usable, 411 of 1,075 dates |
 | `python -m s7 run` | ground 0.75881, satellite 0.01969, MODIS 1.14346; 14,406 rows given an uncertainty |
-| `python -m s8 run` | 2,894 pairs, 37 plots, 92 campaigns; R² 0.8977, RMSE 0.4111 |
+| `python -m s8 run` | 2,894 pairs, 37 plots, 92 campaigns; leave-campaign-out LAI R² 0.8956, RMSE 0.4143 |
+| `python -m s8 compare` | 32 rows in `s8/out/model_comparison.csv`; about 50 minutes on 32 cores; ridge LAI leave-campaign-out 0.8956, SVR 0.9101 |
 | `python -m wp0 findings` | 15 of 15 |
 | `python -m s1 findings` | 15 of 15 |
 | `python -m s7 findings` | 8 of 8 |
@@ -312,8 +319,8 @@ If a total is off, these intermediate values narrow it down:
 - Step 12: 31.4 % of cell observations survive quality masking. Most of the loss is the
   provider's own discard rule for high-aerosol retrievals, which costs 55 points of coverage
   and is not optional (S1-13).
-- Step 14, model ladder in order: calendar 0.7211, EVI2 0.8224, all three indices 0.8452,
-  indices plus calendar 0.8620, plus plot identity 0.8977.
+- Step 14, model ladder in order (leave-campaign-out, LAI): calendar 0.7186, EVI2 0.8197,
+  all three indices 0.8510, indices plus calendar 0.8614, plus plot offset 0.8956.
 
 ## What will not match, and why
 

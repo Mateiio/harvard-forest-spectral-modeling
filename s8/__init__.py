@@ -10,15 +10,15 @@ fitted.**
 
 *Day-of-year is most of the answer.* HF069 samples March to December, so 79 % of
 plant-area-index variance is seasonal. A calendar with no satellite input at all
-scores R2 0.721 (``results.main_scores()``). That is the baseline every
+scores R2 0.7186 under leave-campaign-out (``results.main_scores()``). That is the baseline every
 configuration is reported against, because a model that does not beat it has learned nothing about vegetation.
 
 *Plot offsets are a separate signal the satellite cannot see.* A static per-plot offset holds
 13.2 % of the variance, and the satellite cannot see it -- S1-06 measured
 between-pixel spread inside a plot footprint at 2.1 % of the seasonal signal.
-Added to the calendar, plot offsets raise R2 from 0.721 to 0.771 and the three
-indices raise it to 0.862 (``results.model_ladder()``). On top of both, the
-offsets add a further 0.036. They are therefore a declared part of the model,
+Added to the calendar, plot offsets raise R2 from 0.7186 to 0.7636 and the three
+indices raise it to 0.8614 (``results.model_ladder()``). On top of both, the
+offsets add a further 0.0342, to 0.8956. They are therefore a declared part of the model,
 not a nuisance term. Three evaluations each answer their own question
 (``s8.model`` defines them):
 
@@ -33,7 +33,7 @@ inspection and is deliberately not a model feature. Illumination geometry earns
 its keep where it varies within a day at a fixed canopy, which is S4's design.
 
 **MODIS is excluded, by measurement.** Adding ``Lai_500m`` and ``Fpar_500m``
-moved R2 from 0.9347 to 0.9351 on the 1,393 pairs it reaches
+moved R2 from 0.9370 to 0.9355 on the 1,393 pairs it reaches
 (``results.rejected_inputs()``). Its five cells differ by 0.152 LAI on a typical
 date, so it cannot resolve plots; 35 % of its good-quality retrievals are flagged
 saturated; 69 used the backup empirical algorithm, which is itself an NDVI
@@ -43,10 +43,17 @@ half the pairs.
 **The target is derived, not observed.** HF069 measures plant area index -- the
 instrument cannot tell a leaf from a branch. S8's LAI is ``PAI - min(PAI)`` per
 plot, with the minimum taken over the LAI-2200 readings only (2015 on; see
-``s8.data``). A plot never measured has no minimum, so that case is scored on
-PAI. Both series are fitted and reported, because
-with plot dummies in the model they differ only by a constant the dummies
-already absorb, and saying so is cheaper than letting a reader assume otherwise.
+``s8.data``). Under leave-plot-out the held-out plot's own minimum is not used:
+its LAI is predicted PAI minus the mean minimum of the training plots. Both series
+are fitted and reported, because with plot offsets in the model they differ only by
+a constant the offsets already absorb, and saying so is cheaper than letting a reader
+assume otherwise.
+
+**Model.** Ridge regression, kept for its readable coefficients. Continuous inputs
+are standardised and the penalty tuned inside each round. SVR, random forest and
+gradient boosting are scored the same way by ``python -m s8 compare`` for
+comparison; none beats ridge by more than 0.015 R2 on LAI. On PAI under
+leave-plot-out the tree models beat it by up to 0.045.
 """
 
 __version__ = "0.1.0"
