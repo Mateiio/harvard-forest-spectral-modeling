@@ -101,3 +101,67 @@ The new minimum moved for 20 of the 37 paired plots (median +0.21 PAI, max +0.74
 | | 64 d | 0.7771 / 0.7257 / 0.7778 / 0.7780 | 0.7762 / 0.7232 / 0.7769 / 0.7759 |
 
 Pixel coverage of the 2,894 pairs: 605 plots covered by 1 pixel, 1,141 by 2, 347 by 3, 801 by 4; in 2,874 pairs every covering pixel is usable, in 20 between half and almost all of the plot is. 8 pixels cover two plots each (`results.shared_pixels()`).
+
+## Review step 2: model fitting (branch `model-fitting`)
+
+**Changed**
+
+1. [s8/model.py](../s8/model.py): every model is a pipeline. Index and date columns are standardised on each round's training pairs; plot-offset columns pass through as 0/1. Settings are tuned inside each round on its training pairs only (inner 5-fold split grouped like the round). Ridge `alpha` was fixed at 1.0 on unscaled inputs; it is now chosen from 0.001-10,000. Version B of leave-plot-out averages the predictions over every training plot's offset (identical to adding the average offset for ridge; works for any regressor).
+2. `compare_models()` and `python -m s8 compare`: ridge, support vector regression (RBF), random forest and gradient boosting, in every evaluation, on LAI and PAI. Writes `s8/out/model_comparison.csv` case by case and resumes if interrupted (about 50 minutes on 32 cores with the wider ranges). Not part of `python -m s8 run`.
+3. One source for random-forest numbers: `results.random_forest_check()` and finding S8-06 read `model_comparison.csv` instead of each refitting their own forest.
+4. `coefficients.csv` holds coefficients on standardised inputs.
+5. [tests/test_results.py](../tests/test_results.py): new numbers, and a check that the comparison has all 32 cases; 7 of 7 pass. Notebooks 00, 02 and 04 run; 11 of 11 findings reproduce.
+
+**Numbers: ridge, before (alpha 1, unscaled) and after (scaled, alpha tuned per round)**
+
+| Table | Row | Before | After |
+|---|---|---|---|
+| `main_scores` | leave-campaign-out, LAI / PAI | 0.8955 / 0.9043 | 0.8956 / 0.9048 |
+| | leave-year-out, LAI / PAI | 0.8847 / 0.8943 | 0.8856 / 0.8952 |
+| | leave-plot-out A, LAI / PAI | 0.8514 / 0.8017 | 0.8465 / 0.8075 |
+| | leave-plot-out B, LAI / PAI | 0.8618 / 0.7706 | 0.8622 / 0.7931 |
+| | date only, leave-campaign-out, LAI | 0.7176 | 0.7186 |
+| `campaign_block_check` LAI | 1 / 2 / 3 campaigns / 1 year | 0.8955 / 0.8945 / 0.8929 / 0.8847 | 0.8956 / 0.8949 / 0.8925 / 0.8856 |
+| `shared_pixel_check` LAI | A in / out; B in / out | 0.8514 / 0.8510; 0.8618 / 0.8613 | 0.8465 / 0.8460; 0.8622 / 0.8617 |
+| `model_ladder` (LAI) | the model / + sun angle / satellite + date | 0.8955 / 0.8956 / 0.8623 | 0.8956 / 0.8963 / 0.8614 |
+| | indices / EVI2 / NDVI | 0.8511 / 0.8195 / 0.8138 | 0.8510 / 0.8197 / 0.8140 |
+| | date + plot offset / date only | 0.7653 / 0.7176 | 0.7636 / 0.7186 |
+| `rejected_inputs` | sun angle | +0.0001 | +0.0007 |
+| | MODIS (1,393 pairs) | −0.0015 | −0.0015 |
+| `forecast_by_horizon` | 8 d: date / carried / sat+date / +trend | 0.7759 / 0.7977 / 0.8221 / 0.8239 | 0.7759 / 0.7977 / 0.8218 / 0.8267 |
+| | 16 d | 0.7726 / 0.7471 / 0.7797 / 0.7810 | 0.7726 / 0.7489 / 0.7795 / 0.7839 |
+| | 32 d | 0.7752 / 0.7356 / 0.7750 / 0.7779 | 0.7752 / 0.7299 / 0.7715 / 0.7756 |
+| | 64 d | 0.7762 / 0.7232 / 0.7769 / 0.7759 | 0.7762 / 0.7302 / 0.7841 / 0.7736 |
+| `skill_by_season` (sat + date / + plot offset) | peak | 0.2084 / 0.4833 | 0.2026 / 0.4718 |
+| `random_forest_check` | ridge / forest | 0.8955 / 0.8874 (forest untuned) | 0.8956 / 0.8863 (both tuned) |
+
+**Model comparison, R² (RMSE), settings tuned per round** (`results.model_comparison()`)
+
+First run with narrow search ranges, then rerun with wider ranges because most chosen settings sat on a range edge.
+
+| Model | Setting | Narrow range | Wide range |
+|---|---|---|---|
+| Ridge | alpha | 0.001 to 1000 | 0.001 to 10,000 |
+| SVR | C | 1, 3, 10, 30 | 0.1, 0.3, 1, 3, 10, 30 |
+| SVR | epsilon | 0.05, 0.2 | 0.05, 0.1, 0.2, 0.4, 0.8 |
+| Random forest | min_samples_leaf | 1, 5, 20 | 1, 3, 10 (1 is the smallest allowed) |
+| Random forest | max_features | 0.5, 1.0 | 0.33, 0.5, 1.0 |
+| Gradient boosting | learning_rate | 0.05, 0.1 | 0.01, 0.02, 0.05, 0.1 |
+| Gradient boosting | max_leaf_nodes | 15, 31 | 4, 8, 15, 31 |
+
+| Evaluation | Target | Ridge | SVR narrow → wide | Random forest narrow → wide | Gradient boosting narrow → wide |
+|---|---|---|---|---|---|
+| leave-campaign-out | LAI | 0.8956 (0.414) | 0.9108 → **0.9101 (0.385)** | 0.8856 → 0.8863 (0.432) | 0.8949 → 0.9024 (0.401) |
+| | PAI | 0.9048 (0.414) | 0.9172 → **0.9171 (0.386)** | 0.8872 → 0.8872 (0.450) | 0.8978 → 0.9068 (0.409) |
+| leave-year-out | LAI | 0.8856 (0.434) | 0.8976 → **0.8979 (0.410)** | 0.8772 → 0.8764 (0.451) | 0.8857 → 0.8886 (0.428) |
+| | PAI | 0.8952 (0.434) | 0.9061 → **0.9053 (0.412)** | 0.8776 → 0.8776 (0.469) | 0.8899 → 0.8937 (0.437) |
+| leave-plot-out A | LAI | 0.8465 (0.502) | 0.8403 → 0.8395 (0.514) | 0.8562 → **0.8606 (0.479)** | 0.8560 → 0.8599 (0.480) |
+| | PAI | 0.8075 (0.588) | 0.8184 → 0.8180 (0.572) | 0.8363 → 0.8355 (0.544) | 0.8383 → **0.8368 (0.541)** |
+| leave-plot-out B | LAI | 0.8622 (0.476) | 0.8698 → 0.8646 (0.472) | 0.8670 → 0.8693 (0.464) | 0.8882 → **0.8762 (0.451)** |
+| | PAI | 0.7931 (0.610) | 0.7882 → 0.8015 (0.597) | 0.8386 → **0.8385 (0.539)** | 0.8276 → 0.8285 (0.555) |
+
+Ridge did not change: its chosen alpha was never 10,000. The other models moved by at most 0.012 R² and the winner of each row is unchanged. Some settings still sit on a range edge (SVR C = 0.1 with epsilon = 0.05 in version B, C = 30 in version A; gradient boosting max_leaf_nodes = 4, and learning_rate = 0.01 in version B), but widening moved scores by about 0.01 at most, so the ranking is settled enough for the decision below.
+
+**Decision (user):** ship ridge, for simplicity and readable coefficients; report SVR, random forest and gradient boosting as a comparison. None beats ridge by more than 0.015 R² on LAI; on PAI under leave-plot-out the tree models beat it by up to 0.045 (random forest, version B: 0.8385 against 0.7931).
+
+**Docs updated to the current numbers:** README, docs/predicting-forest-leaf-area.md (scoring section rewritten for the three evaluations, model comparison table added, plot-offset claim corrected: added to the calendar it gives +0.045 R² against +0.143 for the indices), docs/recreating-the-results.md (`python -m s8 compare` added), s8/__init__.py, notebooks 00, 02 and 04 (markdown and saved outputs). docs/figures/model-ladder.svg still shows the old scores and the name "plot identity"; it has no generator in the repo.

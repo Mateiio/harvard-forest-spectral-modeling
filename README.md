@@ -5,9 +5,11 @@ tower, Petersham, Massachusetts. Ground data is HF069 plant area index. Satellit
 HLS v2.0 (Landsat 8/9 and Sentinel-2), reprocessed here rather than taken as published.
 MODIS supplies the third stream for a triple-collocation error estimate.
 
-Ridge regression on EVI2, NDVI, NIRv, day of year and plot identity gives R² 0.898 and
-RMSE 0.411 LAI units for a known plot on an unvisited date, cross-validated by field
-campaign. Day of year alone gives R² 0.721.
+Ridge regression on EVI2, NDVI, NIRv, day of year and a per-plot offset predicts ground LAI
+with R² 0.8956 and RMSE 0.414 for a measured plot on a new date (leave-campaign-out), and
+R² 0.8465 to 0.8622 for a plot with no ground data (leave-plot-out). Day of year alone gives
+R² 0.7186. SVR, random forest and gradient boosting are scored the same way for comparison;
+none beats ridge by more than 0.015 R² on LAI; on PAI under leave-plot-out the tree models beat it by up to 0.045 (random forest, version B: 0.8385 against 0.7931).
 
 **Start here:** [notebooks/00-start-here.ipynb](notebooks/00-start-here.ipynb) gives the
 question, data, results and weak spots in plain words. Every headline number comes from a
@@ -27,7 +29,7 @@ Recreating all of it from a bare laptop, in fifteen steps:
 | [`wp0/`](wp0/) | Input registry with MD5 provenance, plot centroids, HLS and MODIS crosswalks, solar table, HF069 roster cleaning, PAI→LAI variants | `check` `run` `stage` `findings` |
 | [`s1/`](s1/) | HF365 rebuilt from HLS v2.0: CMR search, Fmask decoding, masking before indices, a synthetic granule for testing | `check` `selftest` `stage` `run` `findings` |
 | [`s7/`](s7/) | Triple collocation: error variance for three collocated streams, blocked bootstrap, correlated-error sweep | `run` `findings` |
-| [`s8/`](s8/) | Ground LAI retrieval: campaign-grouped CV, the model ladder, forecast by horizon | `build` `fit` `forecast` `findings` |
+| [`s8/`](s8/) | Ground LAI and PAI retrieval: leave-campaign-out, leave-year-out and leave-plot-out evaluations, the model ladder, a four-model comparison, forecast by horizon | `build` `fit` `compare` `forecast` `findings` |
 | [`s4/`](s4/) | Matched-SZA decomposition. Incomplete: the available sensors cannot answer the question, see S4-07 | `build` `findings` |
 | [`study2/`](study2/) | Solar zenith angle and the HF365 record. Ingest and QC only, see [study2/README.md](study2/README.md) | |
 | [`results/`](results/) | One function per headline number, refit from the package outputs, and the notebook charts | `python -m results` `--list` `--code NAME` |

@@ -219,33 +219,68 @@ instrument was replaced that year, and spanning the change would mix two calibra
 ## Building the model
 
 The model is **ridge regression** — a straight-line fit with a penalty that stops any one
-input from dominating. Not a neural network, not a random forest. Under campaign-grouped
-cross-validation a random forest did *worse* (0.866 against 0.898), because a forest can
-memorize date-specific patterns that do not generalize.
+input from dominating. The inputs are the three indices, day of year and a **plot offset**:
+one learned constant per plot, entered as a 0/1 column per plot. Continuous inputs are
+standardised inside each round, and the penalty is tuned inside each round on that round's
+training pairs only.
 
-**Scoring.** Five-fold cross-validation where the folds are grouped by
-*field campaign*, not by row. Two dates from the same field trip are one sampling occasion
-and must not land on opposite sides of a train/test split. Every number below comes from
-data the model never saw during training.
+**Scoring.** Three evaluations, each holding out a different thing. Every number below comes
+from pairs the model never saw during training or tuning.
+
+1. **Leave-campaign-out:** one field campaign per round, 92 rounds. Two dates from the same
+   field trip are one sampling occasion and must not land on opposite sides of a split.
+   This answers: a measured plot on a new date.
+2. **Leave-year-out:** one calendar year per round, 11 rounds. This answers: a measured plot
+   in a new year.
+3. **Leave-plot-out:** one plot per round, 37 rounds. This answers: a plot with no ground
+   data. Version A trains without plot offsets. Version B trains with them and gives the
+   held-out plot the average over the training plots' offsets.
+
+| Evaluation | LAI R² | LAI RMSE | PAI R² | PAI RMSE |
+|---|---|---|---|---|
+| leave-campaign-out | 0.8956 | 0.414 | 0.9048 | 0.414 |
+| leave-year-out | 0.8856 | 0.434 | 0.8952 | 0.434 |
+| leave-plot-out, version A | 0.8465 | 0.503 | 0.8075 | 0.588 |
+| leave-plot-out, version B | 0.8622 | 0.476 | 0.7931 | 0.610 |
+
+**Other models.** Support vector regression (SVR), random forest and gradient boosting were
+scored the same way, with their settings tuned inside each round
+(`python -m s8 compare`, [s8/out/model_comparison.csv](../s8/out/model_comparison.csv)).
+R² on LAI:
+
+| Evaluation | Ridge | SVR | Random forest | Gradient boosting |
+|---|---|---|---|---|
+| leave-campaign-out | 0.8956 | **0.9101** | 0.8863 | 0.9024 |
+| leave-year-out | 0.8856 | **0.8979** | 0.8764 | 0.8886 |
+| leave-plot-out, version A | 0.8465 | 0.8395 | **0.8606** | 0.8599 |
+| leave-plot-out, version B | 0.8622 | 0.8646 | 0.8693 | **0.8762** |
+
+No model is best everywhere, and none beats ridge by more than 0.015 R² on LAI; on PAI under leave-plot-out the tree models beat it by up to 0.045 (random forest, version B: 0.8385 against 0.7931). Ridge is kept
+because its coefficients can be read and checked; the others are reported as a comparison.
 
 Rather than report one number, every run scores a whole ladder of models, so you can see
 what each ingredient buys:
 
-![The calendar alone reaches 0.72; knowing which plot adds as much as all three indices](figures/model-ladder.svg)
+![The model ladder: R² for each set of inputs](figures/model-ladder.svg)
 
-*the model ladder · what each ingredient buys*
+*the model ladder · what each ingredient buys · the figure predates the current scores and
+calls the plot offset "plot identity"; current values (leave-campaign-out, LAI): calendar
+0.7186, EVI2 0.8197, NDVI 0.8140, three indices 0.8510, indices + calendar 0.8614, plot offset
++ calendar 0.7636, indices + calendar + plot offset 0.8956, plus sun angle 0.8963*
 
 Three results from that chart:
 
 1. **Day of year alone reaches 72%.** In a deciduous forest leaves come and go on
    schedule, so the calendar predicts leaf area well with no satellite at all. Satellite
    skill has to be measured against this baseline, not against zero.
-2. **Plot identity is worth as much as the spectra.** Knowing *which* plot you are standing
-   in — one fixed offset per plot — adds as much as all three satellite indices combined.
-   Some plots hold more leaf than others, consistently.
+2. **The plot offset helps, but less than the spectra.** Added to the calendar, one learned
+   constant per plot raises R² by 0.045 and the three indices raise it by 0.143. On top of
+   indices and calendar, the plot offset adds a further 0.034: some plots hold more leaf than
+   others, consistently.
 3. **Sun angle adds nothing.** More on that below.
 
-The chosen model is **indices + calendar + plot identity: R² 0.898, RMSE 0.411 LAI units**.
+The chosen model is **indices + calendar + plot offset: R² 0.8956, RMSE 0.414 LAI units**
+(leave-campaign-out).
 
 ## Where the model works and where it fails
 
@@ -253,7 +288,7 @@ The pooled score hides a sharp seasonal split.
 
 ![Green-up is easy; at peak summer the indices stop telling leaf apart](figures/season-skill.svg)
 
-*skill by season, with and without plot identity*
+*skill by season, with and without the plot offset*
 
 **The model is excellent during green-up and weak at peak summer.** The reason is physical:
 once the canopy closes, adding more leaf barely changes the reflectance — the indices
@@ -285,8 +320,8 @@ The solar zenith angle is how far the sun sits from straight overhead. The origi
 Forest authors explicitly invited someone to investigate whether it biases this kind of
 record. Two different questions got tangled together here, and both answers are true.
 
-**Does sun angle help predict leaf area?** No. Adding it moves R² from 0.8977 to 0.8971 —
-slightly *worse*. At a fixed latitude with a fixed overpass time, sun angle *is* the
+**Does sun angle help predict leaf area?** No. Adding it moves R² from 0.8956 to 0.8963,
+far smaller than the sampling uncertainty of the score (bootstrap 95% interval 0.875–0.914). At a fixed latitude with a fixed overpass time, sun angle *is* the
 calendar, and the model already has the calendar.
 
 **Does sun angle bias what the satellite reads?** Enormously. At the same measured ground
@@ -322,7 +357,7 @@ The rest:
 
 - **The target is derived, not measured.** Everything predicts PAI-minus-plot-minimum, not
   measured leaf area. Modeling raw PAI instead gives almost identical
-  error (RMSE 0.4114 against 0.4111) once plot identity is in the model — the subtraction is
+  error (RMSE 0.4136 against 0.4143) once the plot offset is in the model — the subtraction is
   largely absorbed by the per-plot offsets. But the target remains an estimate.
 - **The satellite record covers 40 plots, not 46.** The six harvest plots were never ordered
   from AppEEARS. They are absent by omission rather than by masking, and nothing documents
