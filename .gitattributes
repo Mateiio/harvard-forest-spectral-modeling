@@ -2,3 +2,12 @@
 *.ipynb text eol=lf
 *.svg   text eol=lf
 *.py    text eol=lf
+
+# Notebook outputs are regenerated, so git keeps them stripped (nbstripout; set up per clone
+# with `python -m nbstripout --install`, see docs/recreating-the-results.md). archive/ is left as is.
+notebooks/*.ipynb    filter=nbstripout diff=ipynb
+wp0/*.ipynb          filter=nbstripout diff=ipynb
+s1/*.ipynb           filter=nbstripout diff=ipynb
+s7/*.ipynb           filter=nbstripout diff=ipynb
+s8/*.ipynb           filter=nbstripout diff=ipynb
+study2/*.ipynb       filter=nbstripout diff=ipynb

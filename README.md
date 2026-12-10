@@ -27,7 +27,7 @@ Recreating all of it from a bare laptop, in fifteen steps:
 | | Contents | Commands |
 |---|---|---|
 | [`wp0/`](wp0/) | Input registry with MD5 provenance, plot centroids, HLS and MODIS crosswalks, solar table, HF069 roster cleaning, PAI→LAI variants | `check` `run` `stage` `findings` |
-| [`s1/`](s1/) | HF365 rebuilt from HLS v2.0: CMR search, Fmask decoding, masking before indices, a synthetic granule for testing | `check` `selftest` `stage` `run` `findings` |
+| [`s1/`](s1/) | HF365 rebuilt from HLS v2.0: CMR search, Fmask decoding, masking before indices, a synthetic granule for testing | `check` `selftest` `stage` `run` `extract` `export` `findings` |
 | [`s7/`](s7/) | Triple collocation: error variance for three collocated streams, blocked bootstrap, correlated-error sweep | `run` `findings` |
 | [`s8/`](s8/) | Ground LAI and PAI retrieval: leave-campaign-out, leave-year-out and leave-plot-out evaluations, the model ladder, a four-model comparison, forecast by horizon | `build` `fit` `compare` `forecast` `findings` |
 | [`s4/`](s4/) | Matched-SZA decomposition. Incomplete: the available sensors cannot answer the question, see S4-07 | `build` `findings` |
@@ -42,7 +42,7 @@ ground LAI falls from 2015 on while the satellite indices stay flat
 (`python -m issues.ground_decline fetch`, then `run`).
 
 `python -m <package> findings` regenerates that package's `FINDINGS.md` from the artifacts
-on disk. A finding whose inputs are missing, or whose recomputed value no longer matches,
+on disk. These files are generated, so git does not track them: run the command to read them. A finding whose inputs are missing, or whose recomputed value no longer matches,
 is marked `Reproduces: NO`. Where a module docstring and a findings file disagree, the
 findings file is the current one.
 

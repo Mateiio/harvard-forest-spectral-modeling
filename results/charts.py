@@ -92,7 +92,7 @@ def forecast_by_horizon():
     """Lines: R² against days ahead for each way of forecasting."""
     t = results.forecast_by_horizon()
     fig, ax = plt.subplots(figsize=(7.4, 3.8))
-    styles = [("date only", ORANGE, "--"), ("last pass carried forward", GREY, ":"),
+    styles = [("date + plot offset", ORANGE, "--"), ("last pass carried forward", GREY, ":"),
               ("satellite + date + trend", BLUE, "-")]
     for col, colour, ls in styles:
         ax.plot(t["days_ahead"], t[col], color=colour, ls=ls, lw=2, marker="o", ms=6, label=col)

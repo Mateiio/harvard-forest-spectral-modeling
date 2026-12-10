@@ -6,21 +6,22 @@ observation of that same plot.
 Four matching decisions, each with a measured reason:
 
   * **match per plot, never site-wide.** The plot dimension is the point; a
-    site mean throws away the 14 % of variance that is per-plot offset.
-  * **nearest pass within a tolerance, not exact dates.** The two calendars are
-    near-disjoint by construction -- a satellite orbit against a field crew's
-    schedule. Exact joining finds 17 pairs where +-8 days finds 4,378.
+    site mean throws away the 13 % of LAI variance that lies between plots on
+    the same date.
+  * **nearest pass within a tolerance, not exact dates.** The two calendars
+    rarely coincide -- a satellite orbit against a field crew's schedule. Same-day joining finds 580 pairs where +-8 days finds 3,986.
   * **one-to-one.** Plain ``merge_asof(direction="nearest")`` lets one satellite
     pass partner two ground readings when HF365 has a long gap (its median gap
     is 6 days, its max 57). Deduplicate on the satellite date, keeping the
     tightest match.
-  * **default tolerance 3 days, not 8.** +-3 costs 30 % of the sample and buys
-    R2 +0.019; the looser windows are kept available because the shoulder
-    seasons move fast enough that an 8-day gap is itself disagreement.
+  * **default tolerance 3 days, not 8.** +-3 keeps 2,894 pairs, costing 27 % of
+    the sample, and buys R2 +0.024 (0.8755 to 0.8999, leave-campaign-out, LAI).
+    The looser windows are kept available because the shoulder seasons move
+    fast enough that an 8-day gap is itself disagreement.
 
 The instrument floor defaults to 2015. LAI-2000 runs to 2014-11-04 and LAI-2200
 from 2015-04-17 with no overlap period, so anything earlier sits on the far side
-of a calibration break for 392 extra pairs.
+of a calibration break for 155 extra pairs (HLS starts in 2013).
 
 The target ``lai = pai - pai_min``, with ``pai_min`` the plot's lowest reading
 *after* the instrument floor. The minimum is taken here, not from WP0's

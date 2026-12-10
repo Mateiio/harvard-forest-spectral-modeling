@@ -145,6 +145,7 @@ EVALUATION_NAMES = {
     "leave_campaign_out": "leave-campaign-out",
     "leave_year_out": "leave-year-out",
     "leave_plot_out": "leave-plot-out",
+    "leave_year_and_plot_out": "leave-year-and-plot-out",
 }
 
 
@@ -169,7 +170,7 @@ def model_ladder() -> pd.DataFrame:
 
 
 def main_scores() -> pd.DataFrame:
-    """The model and the date-only baseline, scored on LAI and PAI in all three evaluations.
+    """The model and the date-only baseline, scored on LAI and PAI in all four evaluations.
 
     Evaluations (defined in ``s8.model``):
 
@@ -182,6 +183,10 @@ def main_scores() -> pd.DataFrame:
        gets their average.
        LAI: predicted PAI minus the average lowest PAI of the training plots,
        scored against the held-out plot's actual LAI.
+    4. leave-year-and-plot-out: one calendar year and one of five plot folds hidden
+       per round (55 rounds); training keeps only the other years and the other
+       folds. A plot whose own readings were not used in training, on a date with
+       no field campaign. Versions A and B and LAI as in leave-plot-out.
 
     ``rmse``, ``mae`` and ``bias`` (prediction minus truth) are in the units of
     ``target``.
@@ -194,9 +199,14 @@ def main_scores() -> pd.DataFrame:
             ("leave_plot_out", "A", "Satellite + date (no plot offset)", s8model.CHOSEN, False),
             ("leave_plot_out", "B", model + ", held-out plot at average offset",
              s8model.CHOSEN, True),
+            ("leave_year_and_plot_out", "A", "Satellite + date (no plot offset)",
+             s8model.CHOSEN, False),
+            ("leave_year_and_plot_out", "B", model + ", held-out plot at average offset",
+             s8model.CHOSEN, True),
             ("leave_campaign_out", "", base, "calendar only", None),
             ("leave_year_out", "", base, "calendar only", None),
-            ("leave_plot_out", "A", base, "calendar only", None)]
+            ("leave_plot_out", "A", base, "calendar only", None),
+            ("leave_year_and_plot_out", "A", base, "calendar only", None)]
     out = []
     for evaluation, version, label, name, offsets in rows:
         for target in s8model.TARGETS:
@@ -224,7 +234,10 @@ def skill_over_calendar() -> pd.DataFrame:
     cases = [("leave_campaign_out", "", "spectral + calendar + plot offset", "plot offset + calendar"),
              ("leave_year_out", "", "spectral + calendar + plot offset", "plot offset + calendar"),
              ("leave_plot_out", "A", "spectral + calendar", "calendar only"),
-             ("leave_plot_out", "B", "spectral + calendar + plot offset", "plot offset + calendar")]
+             ("leave_plot_out", "B", "spectral + calendar + plot offset", "plot offset + calendar"),
+             ("leave_year_and_plot_out", "A", "spectral + calendar", "calendar only"),
+             ("leave_year_and_plot_out", "B", "spectral + calendar + plot offset",
+              "plot offset + calendar")]
     rows = []
     for target in ("lai", "pai"):
         for ev, version, model, with_offset in cases:
@@ -373,6 +386,42 @@ def predictions() -> pd.DataFrame:
     return sub[["date", "plot", "doy", "season", "lai", "predicted_lai", "error"]]
 
 
+def score_interval(n_boot: int = 2000, seed: int = 0) -> pd.DataFrame:
+    """95% intervals for the chosen model's R², and for what adding the sun angle changes.
+
+    Leave-campaign-out, LAI. The held-out predictions are resampled by whole field
+    campaign (a campaign's readings stay together), ``n_boot`` times; each resample
+    rescored. The sun-angle row resamples both models' predictions with the same
+    campaigns, so it is the interval of the difference.
+    """
+    from s8 import data as s8data, model as s8model
+    m = s8data.load_pairs()
+    base = s8model.predictions(m)
+    sza = s8model.predictions(m, extra=["sza"])
+    assert (base.index == sza.index).all()
+    y, p0, p1 = base["lai"].to_numpy(), base["pred"].to_numpy(), sza["pred"].to_numpy()
+    camp = base["campaign_id"].to_numpy()
+    ids = np.unique(camp)
+    rows_of = {c: np.flatnonzero(camp == c) for c in ids}
+    rng = np.random.default_rng(seed)
+
+    def r2(yy, pp):
+        return 1 - ((yy - pp) ** 2).sum() / ((yy - yy.mean()) ** 2).sum()
+
+    model, diff = [], []
+    for _ in range(n_boot):
+        i = np.concatenate([rows_of[c] for c in rng.choice(ids, len(ids))])
+        model.append(r2(y[i], p0[i]))
+        diff.append(r2(y[i], p1[i]) - r2(y[i], p0[i]))
+    rows = [{"quantity": "R², the model", "value": round(r2(y, p0), 4),
+             "low_95": round(float(np.percentile(model, 2.5)), 4),
+             "high_95": round(float(np.percentile(model, 97.5)), 4)},
+            {"quantity": "R² change from adding the sun angle", "value": round(r2(y, p1) - r2(y, p0), 4),
+             "low_95": round(float(np.percentile(diff, 2.5)), 4),
+             "high_95": round(float(np.percentile(diff, 97.5)), 4)}]
+    return _numbered(pd.DataFrame(rows))
+
+
 def error_by_days_apart() -> pd.DataFrame:
     """Validation scores split by how many days apart the ground visit and satellite pass are.
 
@@ -397,6 +446,99 @@ def error_by_days_apart() -> pd.DataFrame:
     t = pd.DataFrame(rows)
     t.index = t.index + 1
     return t
+
+
+def error_by_days_apart_within_season() -> pd.DataFrame:
+    """RMSE (LAI) by days apart, inside each season, so season mix cannot drive the trend.
+
+    The same held-out predictions as ``error_by_days_apart()``. One row per season,
+    one ``rmse_<d>d`` and ``pairs_<d>d`` column per days apart (0 to 3). The last row
+    weights each season equally in every column, so a column differs from the next only
+    by the days apart.
+    """
+    from s8 import data as s8data
+    p = predictions().merge(s8data.load_pairs()[["date", "plot", "days_apart"]],
+                            on=["date", "plot"], how="left")
+    p["days_apart"] = p["days_apart"].abs().round().astype(int)
+    p["sq"] = p["error"] ** 2
+    g = p.groupby(["season", "days_apart"], observed=True)
+    rmse = np.sqrt(g["sq"].mean()).unstack().reindex(SEASONS)
+    n = g.size().unstack().reindex(SEASONS)
+    t = pd.DataFrame(index=SEASONS)
+    for d in rmse.columns:
+        t[f"rmse_{d}d"] = rmse[d].round(3)
+        t[f"pairs_{d}d"] = n[d].astype("Int64")
+    t.loc["seasons weighted equally"] = {
+        **{f"rmse_{d}d": round(float(np.sqrt((rmse[d] ** 2).mean())), 3) for d in rmse.columns},
+        **{f"pairs_{d}d": int(n[d].sum()) for d in rmse.columns}}
+    t = t.reset_index(names="season")
+    t.index = t.index + 1
+    return t
+
+
+def season_bias_check() -> pd.DataFrame:
+    """Does the model's lean by season (low in winter, high at green-up) go away with more shape?
+
+    Leave-campaign-out, LAI, ridge, tuned inside each round. Three versions:
+
+    1. the chosen model;
+    2. plus index x season: each index (EVI2, NDVI, NIRv) multiplied by a 0/1 column
+       per season (seasons from ``s8.model.SEASON_BINS``), so each season gets its own
+       slope on each index;
+    3. plus a spline on EVI2: cubic B-spline basis, 5 knots at EVI2 quantiles
+       (``sklearn.preprocessing.SplineTransformer``; the knots use EVI2 only, never
+       the target), so the EVI2 response can bend where the indices saturate.
+
+    Columns: pooled R² and RMSE, then mean error (prediction minus ground) per season.
+    """
+    from sklearn.preprocessing import SplineTransformer
+    from s8 import data as s8data, model as s8model
+    m = s8data.load_pairs().copy()
+    season = pd.cut(m["doy"], s8model.SEASON_BINS, labels=s8model.SEASON_LABELS).astype(str)
+    inter = []
+    for sn in s8model.SEASON_LABELS:
+        for i in s8model.SPECTRAL:
+            c = f"{i}_x_{sn}"
+            m[c] = m[i] * (season == sn)
+            inter.append(c)
+    basis = SplineTransformer(n_knots=5, degree=3, knots="quantile").fit_transform(m[["evi2"]])
+    spline = [f"evi2_spline_{k}" for k in range(basis.shape[1])]
+    m[spline] = basis
+    rows = []
+    for name, extra in [("the model", []), ("+ index x season", inter), ("+ spline on EVI2", spline)]:
+        p = s8model.predictions(m, extra=extra)
+        err = p["pred"] - p["lai"]
+        row = {"version": name, **{k: v for k, v in s8model.scores(p["lai"].to_numpy(),
+               p["pred"].to_numpy()).items() if k in ("r2", "rmse")}}
+        row.update({f"bias_{sn}": round(float(err[p["season"] == sn].mean()), 3)
+                    for sn in s8model.SEASON_LABELS})
+        rows.append(row)
+    return _numbered(pd.DataFrame(rows))
+
+
+def uncertainty_weight_check() -> pd.DataFrame:
+    """Does weighting each pair by its satellite uncertainty improve the model?
+
+    Weight = 1 / ``evi2_sd_tc``² (s7's per-sensor EVI2 error from triple collocation,
+    0.0145 for Landsat and 0.0227 for Sentinel-2), scaled to mean 1, so a Landsat
+    pair counts 2.4 times a Sentinel-2 pair. Leave-campaign-out, LAI, ridge tuned
+    inside each round; scored unweighted, pooled and per sensor.
+    """
+    from s8 import data as s8data, model as s8model
+    m = s8data.load_pairs()
+    cols, offsets = s8model.LADDER[s8model.CHOSEN]
+    sub = m.dropna(subset=cols + ["lai", "pai", "evi2_sd_tc"]).reset_index(drop=True)
+    d = s8model.build(sub, cols, offsets, "lai", "leave_campaign_out")
+    w = 1 / sub["evi2_sd_tc"].to_numpy() ** 2
+    rows = []
+    for name, weight in [("unweighted (the model)", None), ("weighted by 1 / evi2_sd_tc²", w / w.mean())]:
+        pred, s = s8model.cross_validate(d, weight=weight)
+        row = {"version": name, "r2": s["r2"], "rmse": s["rmse"]}
+        for prod, label in [("L30", "landsat"), ("S30", "sentinel2")]:
+            k = (sub["product"] == prod).to_numpy()
+            row[f"rmse_{label}"] = s8model.scores(d.y_true[k], pred[k])["rmse"]
+        rows.append(row)
+    return _numbered(pd.DataFrame(rows))
 
 
 def _five(x: pd.Series) -> dict:
@@ -434,14 +576,13 @@ def skill_by_season() -> pd.DataFrame:
     the work.
     """
     from s8 import data as s8data, model as s8model
-    t = s8model.season_skill(s8data.load_pairs())
-    t = t.pivot(index="season", columns="features", values="r2").loc[SEASONS]
+    skill = s8model.season_skill(s8data.load_pairs())
+    t = skill.pivot(index="season", columns="features", values="r2").loc[SEASONS]
     t = t.rename(columns={"spectral + calendar": "satellite + date",
                           s8model.CHOSEN: "satellite + date + plot offset"})
     t.columns.name = None
     t["spread_of_lai_in_season"] = (
-        s8model.season_skill(s8data.load_pairs())
-        .query("features == @s8model.CHOSEN").set_index("season")
+        skill[skill["features"] == s8model.CHOSEN].set_index("season")
         .loc[SEASONS, "target_sd"].to_numpy())
     t = t.reset_index()
     t.index = t.index + 1
@@ -552,12 +693,14 @@ def forecast_by_horizon() -> pd.DataFrame:
     """Predicting a future date, from what was known h days earlier.
 
     Refits each reference on ``s8/out/forecast_pairs.csv`` (written by
-    ``python -m s8 forecast``). "Date only" is the bar to beat; "last pass
+    ``python -m s8 forecast``). "Date + plot offset" is the bar to beat: the target
+    date's day-of-year terms and the plot offsets, no satellite. It is not the
+    "date only" model of ``main_scores()``, which has no plot offsets. "Last pass
     carried forward" assumes nothing changes.
     """
     from s8 import forecast as s8fc, model as s8model
     fp = pd.read_csv(S8_OUT / "forecast_pairs.csv", parse_dates=["date"])
-    names = {"calendar": "date only", "persistence": "last pass carried forward",
+    names = {"calendar": "date + plot offset", "persistence": "last pass carried forward",
              "forecast": "satellite + date", "forecast + trend": "satellite + date + trend"}
     rows = []
     for h, m in fp.groupby("horizon"):
@@ -577,7 +720,8 @@ def rejected_inputs() -> pd.DataFrame:
     """Two inputs that were tried and dropped, refit here.
 
     Sun angle: added to the chosen model. MODIS LAI: added on the pairs that
-    have a MODIS value (MODIS ends in December 2020).
+    have a MODIS value (the MODIS data ordered ends in December 2020;
+    the product itself continues).
     """
     from s8 import data as s8data, model as s8model, findings as s8f
     m = s8data.load_pairs()

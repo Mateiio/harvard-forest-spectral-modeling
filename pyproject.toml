@@ -1,0 +1,20 @@
+# Makes the repo's packages importable from anywhere in the virtual environment
+# (notebooks, tests, scripts) without editing sys.path:
+#
+#     python -m pip install -r requirements.txt
+#     python -m pip install -e . --no-deps
+#
+# Dependencies stay in requirements.txt, which pins the versions the results were made with.
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harvard-forest-spectral-modeling"
+version = "0.1.0"
+description = "Plot-level leaf area index from HLS at Harvard Forest"
+requires-python = ">=3.12"
+
+[tool.setuptools.packages.find]
+include = ["wp0*", "s1*", "s4*", "s7*", "s8*", "results*", "issues*"]

@@ -19,6 +19,10 @@ def test_main_scores_match_the_readme():
     assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "lai"] == 0.8483
     assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "pai"] == 0.8077
     assert s["leave-campaign-out", "", "Date only (no satellite)", "lai"] == 0.7315
+    assert s["leave-year-and-plot-out", "A", "Satellite + date (no plot offset)", "lai"] == 0.8366
+    assert s["leave-year-and-plot-out", "B",
+             model + ", held-out plot at average offset", "lai"] == 0.8506
+    assert s["leave-year-and-plot-out", "A", "Date only (no satellite)", "lai"] == 0.72
 
 
 @needs_outputs
@@ -55,7 +59,7 @@ def test_scorecard_names_real_functions():
 @needs_outputs
 def test_model_comparison_is_complete():
     c = results.model_comparison()
-    assert len(c) == 32
+    assert len(c) == 48
     assert c["model"].nunique() == 4
 
 
@@ -75,3 +79,9 @@ def test_skill_over_calendar():
     t = results.skill_over_calendar().set_index(["evaluation", "version", "target"])
     row = t.loc[("leave-campaign-out", "", "lai")]
     assert (row["r2_day_of_year_only"], row["error_removed"]) == (0.7315, 0.627)
+
+
+@needs_outputs
+def test_days_apart_within_season_covers_every_pair():
+    t = results.error_by_days_apart_within_season().set_index("season")
+    assert sum(t.loc["seasons weighted equally", f"pairs_{d}d"] for d in range(4)) == 2894

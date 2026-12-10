@@ -270,14 +270,14 @@ def f10_forecast_horizon() -> F:
     fc, cal, per = s["r2"]["forecast + trend"], s["r2"]["calendar"], s["r2"]["persistence"]
     gains = [round(a - b, 4) for a, b in zip(fc, cal)]
     return F("S8-10", "The satellite's forecast value decays within about a month",
-             "gain over a calendar-only forecast: "
+             "gain over a date + plot offset forecast (no satellite): "
              + ", ".join(f"{d} d {g:+.3f}" for d, g in zip(h, gains))
-             + f". The calendar itself is flat across horizons "
+             + f". That forecast is flat across horizons "
                f"({min(cal):.3f}-{max(cal):.3f}) while carrying the last "
                f"retrieval forward decays from {per[0]:.3f} to {per[-1]:.3f}",
              gains[0] > gains[-1],
              "Spectral memory fades but seasonal climatology does not, so beyond "
-             "roughly a month a wall calendar forecasts leaf area as well as the "
+             "roughly a month the date and the plot's usual level forecast leaf area as well as the "
              "satellite does. Reaching further needs a climate-driven phenology "
              "model, not more spectral features.",
              "s8/out/forecast_results.csv")

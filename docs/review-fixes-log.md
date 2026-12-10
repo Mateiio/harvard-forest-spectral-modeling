@@ -270,3 +270,107 @@ Other moves: error removed over day of year only, leave-campaign-out, 0.629 → 
 1. Ridge gains 0.002 to 0.004 everywhere: a linear model can only draw the seasonal shape its inputs allow, and the second harmonic lets it rise fast in May and stay flat in winter.
 2. SVR and gradient boosting lose up to 0.006: they could already learn the shape from sin and cos, and the extra columns add noise. They get the same inputs anyway, so the comparison is like for like.
 3. The gap between ridge and the best other model shrinks; ridge stays the chosen model.
+
+## Step 4: a plot left out of training, on a date with no field campaign (branch `review-step-4`)
+
+**Changed**
+
+1. [s8/model.py](../s8/model.py): new evaluation `leave_year_and_plot_out`. Plots are split into 5 fixed folds (seeded shuffle); each round tests one fold in one year and trains only on the other folds in the other years (55 rounds). Inner tuning is grouped by year. Versions A and B and the LAI rule as in `leave_plot_out` (`PLOT_HELD_OUT`). Added to `EVALUATIONS`, `CASES` and the run summary.
+2. [results/\_\_init\_\_.py](../results/__init__.py): `main_scores()` and `skill_over_calendar()` report it.
+3. `python -m s8 compare` ran the 16 new cases (48 rows).
+
+**Numbers** (R²)
+
+| Target, version | Ridge | SVR | Random forest | Gradient boosting | Leave-plot-out, ridge |
+|---|---|---|---|---|---|
+| LAI, A | **0.8366** | 0.8185 | 0.8181 | 0.8209 | 0.8483 |
+| LAI, B | **0.8506** | 0.8421 | 0.8213 | 0.8349 | 0.8656 |
+| PAI, A | **0.7916** | 0.7823 | 0.7805 | 0.7803 | 0.8077 |
+| PAI, B | 0.7523 | 0.7594 | **0.7834** | 0.7734 | 0.7961 |
+
+Day of year only (ridge): LAI 0.7200, PAI 0.6435.
+
+**Conclusions**
+
+1. Holding out the year as well as the plot costs 0.012 to 0.015 R² on LAI; the model still removes 42 to 47% of the day-of-year model's squared error.
+2. Ridge is the best of the four on LAI for this question.
+
+## Step 5: labels and docs
+
+**Changed**
+
+1. The forecast's no-satellite reference includes plot offsets; it is now named "date + plot offset" ([results/\_\_init\_\_.py](../results/__init__.py) `forecast_by_horizon()`, [results/charts.py](../results/charts.py), [s8/forecast.py](../s8/forecast.py), finding S8-10, the write-up, notebook 02 §2.7).
+2. Notebook 02's intro names the files beyond `s8/out/pairs.csv` that §2.1, §2.6 and §2.7 read.
+3. Random forest against ridge: already one source since step 2 (`results.random_forest_check()`).
+4. Counts in [s8/data.py](../s8/data.py) and [s8/\_\_init\_\_.py](../s8/__init__.py) recomputed.
+
+| Quantity | Old text | Now |
+|---|---|---|
+| Same-day pairs | 17 | 580 |
+| Pairs within ±8 days | 4,378 | 3,986 |
+| Cost of ±3 days instead of ±8 | 30% | 27% (2,894 pairs) |
+| R² gain of ±3 over ±8 | +0.019 | +0.024 (0.8755 → 0.8999) |
+| Extra pairs without the 2015 floor | 392 | 155 |
+| LAI variance between plots on the same date | 14% / 13.2% | 13.1% |
+
+## Step 6: notebook analysis gaps
+
+**Changed**
+
+1. `results.error_by_days_apart_within_season()` and notebook 02 §2.4: RMSE by days apart inside each season.
+2. `results.season_bias_check()` and notebook 02 §2.4: the model against index × season terms and a spline on EVI2.
+3. Notebook 02 §2.7: read each horizon's row on its own; the satellite adds nothing beyond 16 days.
+
+**Numbers**
+
+| Days apart | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| RMSE, pooled | 0.383 | 0.401 | 0.403 | 0.435 |
+| RMSE, seasons weighted equally | 0.354 | 0.381 | 0.404 | 0.416 |
+
+| Version | R² | Bias winter | Green-up | Peak | Senescence | Late |
+|---|---|---|---|---|---|---|
+| The model | 0.8999 | −0.004 | +0.034 | −0.008 | −0.018 | +0.007 |
+| + index × season | 0.8954 | −0.004 | +0.005 | +0.005 | +0.005 | −0.006 |
+| + spline on EVI2 | 0.8994 | −0.013 | +0.035 | −0.009 | −0.014 | +0.009 |
+
+**Conclusions**
+
+1. The gap between visit and pass matters at every step, not only at 3 days; the pooled 3-day jump is partly season mix.
+2. The lean by season the review saw (winter −0.10, green-up +0.09) is gone since steps 2 and the day-of-year change. Neither remedy is adopted.
+
+## Step 7: cleanup
+
+1. `results.skill_by_season()` computes `season_skill()` once.
+2. Notebook 02: duplicate import removed.
+3. New [pyproject.toml](../pyproject.toml); `python -m pip install -e . --no-deps` (in `.venv`) replaces the `sys.path` line in the five notebooks. Setup in [recreating-the-results.md](recreating-the-results.md) step 1.
+
+## Step 8: generated outputs that are git-tracked
+
+1. nbstripout in [requirements.txt](../requirements.txt); [.gitattributes](../.gitattributes) applies it to the ten notebooks (`archive/` left as is). `python -m nbstripout --install` registers the filter per clone.
+2. `*/FINDINGS.md` untracked and ignored; links to them replaced by the command that writes them.
+3. `docs/figures/*.svg` stay tracked (no generator).
+
+## Step 9: carried over from the docs
+
+**Changed**
+
+1. `python -m s1 extract` (masking, plot aggregation, comparison tables) and `python -m s1 export` (archive tables). Rerun with `python -m s7 run` between them: `s1/out/hf365_v2_candidate.csv` is byte-identical (md5 17ab6ff2…).
+2. `results.uncertainty_weight_check()` and notebook 03: weight = 1 / `evi2_sd_tc`²; `s8.model.cross_validate()` takes an optional `weight`.
+3. Notebook 04 §4.3: every row resolved. The write-up quotes the code. New `results.score_interval()` for the bootstrap interval.
+4. MODIS MCD15A2H v061 continues after 2020 (NASA CMR, checked 2026-12-10: collection from 2002-07-04 with no end date; 8-day composites on tile h12v04 through 2025). The 2020-12-26 end was the order's.
+
+**Numbers**
+
+| Report number | Old | From code |
+|---|---|---|
+| Spring − autumn EVI2 gap | 0.029 to 0.110 | 0.030 to 0.101 |
+| Interaction t, all angles / 24–40° | −15.0 / 0.34 | −12.9 / 1.5 |
+| R² 95% interval | 0.875 to 0.914 | 0.877 to 0.918 |
+| R² change from sun angle, 95% interval | (none) | −0.0013 to +0.0006 |
+| Weighted by satellite uncertainty: R² / RMSE | (none) | 0.8995 / 0.4066, against 0.8999 / 0.4057 |
+
+**Conclusions**
+
+1. Uncertainty weights do not help; the model stays unweighted.
+2. A MODIS order for 2021-2025 would cover the second half of the pairs.
