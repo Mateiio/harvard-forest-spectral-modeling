@@ -1,12 +1,12 @@
 # S8 findings · ground leaf area index from the reprocessed archive
 
-*Regenerated 2026-12-08 by `python -m s8 findings`. Values are recomputed from `s8/out/` and the raw archives on each run.*
+*Regenerated 2026-12-10 by `python -m s8 findings`. Values are recomputed from `s8/out/` and the raw archives on each run.*
 
 **11 of 11 findings reproduce.**
 
-Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-07-13 to 2025-11-20. Target is lai (= pai - min pai per plot, minimum over readings from 2015 on). Chosen model: spectral + calendar + plot offset, ridge, inputs standardised, alpha tuned inside each round (1 on all pairs).
+Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-07-13 to 2025-11-20. Target is lai (= pai - min pai per plot, minimum over readings from 2015 on). Chosen model: spectral + calendar + plot offset, ridge, inputs standardised, alpha tuned inside each round (3.16228 on all pairs).
 
-**Headline (LAI):** R2 0.896 / RMSE 0.414 leave-campaign-out; R2 0.886 leave-year-out; R2 0.847 / RMSE 0.502 leave-plot-out; against a calendar-only baseline of R2 0.719.
+**Headline (LAI):** R2 0.900 / RMSE 0.406 leave-campaign-out; R2 0.889 leave-year-out; R2 0.848 / RMSE 0.499 leave-plot-out; against a calendar-only baseline of R2 0.732.
 
 ## What is being predicted
 
@@ -20,7 +20,7 @@ Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-0
 
 ### S8-09 · Converting PAI to LAI does not change what the model learns
 
-**Measured:** with plot dummies in, RMSE is 0.4143 on LAI and 0.4136 on PAI -- the same fit. R2 differs (0.896 vs 0.905) only because the targets have different variance
+**Measured:** with plot dummies in, RMSE is 0.4057 on LAI and 0.4054 on PAI -- the same fit. R2 differs (0.900 vs 0.908) only because the targets have different variance
 
 **Impact:** LAI = PAI minus a per-plot constant, which is exactly what a plot dummy absorbs. Convert because the write-up and FT04 need leaf area, not because the model gains anything.
 
@@ -30,7 +30,7 @@ Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-0
 
 ### S8-02 · Day-of-year alone explains most of the target
 
-**Measured:** a calendar with no satellite input scores R2 0.719 (RMSE 0.680); the chosen model scores 0.896 (RMSE 0.414), a gain of +0.177
+**Measured:** a calendar with no satellite input scores R2 0.732 (RMSE 0.665); the chosen model scores 0.900 (RMSE 0.406), a gain of +0.168
 
 **Impact:** HF069 samples March to December, so most of the variance is the seasonal cycle. Any headline R2 must be reported against this baseline or it reads as skill the satellite did not supply.
 
@@ -48,7 +48,7 @@ Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-0
 
 ### S8-04 · Solar zenith angle is day-of-year wearing a hat
 
-**Measured:** SZA on a day-of-year harmonic returns R2 0.9927, residual sd 1.21 deg, over 22.6-67.0 deg at a maximum view zenith of 8.1 deg. Three tests: as a main effect R2 0.8956 -> 0.8963; as an index interaction -> 0.8934; and the retrieval's residuals carry no SZA structure at all (r = +0.0214)
+**Measured:** SZA on a day-of-year harmonic returns R2 0.9927, residual sd 1.21 deg, over 22.6-67.0 deg at a maximum view zenith of 8.1 deg. Three tests: as a main effect R2 0.8999 -> 0.8996; as an index interaction -> 0.8989; and the retrieval's residuals carry no SZA structure at all (r = +0.0090)
 
 **Impact:** Illumination geometry earns its keep where it varies within a day at a fixed canopy, which is S4's design. Here every route is collinear with the calendar, and the residuals confirm nothing is left unexplained. SZA is excluded on evidence, not on preference.
 
@@ -56,7 +56,7 @@ Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-0
 
 ### S8-05 · MODIS adds nothing to the retrieval
 
-**Measured:** on the 1393 pairs MODIS reaches, adding Lai_500m and Fpar_500m moves R2 from 0.9370 to 0.9355. Its cells differ by only 0.152 LAI on a typical date and 35 % of its good-quality retrievals are flagged saturated
+**Measured:** on the 1393 pairs MODIS reaches, adding Lai_500m and Fpar_500m moves R2 from 0.9379 to 0.9376. Its cells differ by only 0.152 LAI on a typical date and 35 % of its good-quality retrievals are flagged saturated
 
 **Impact:** A 500 m product cannot resolve 10 m plots, and its record ends 2020-12-26. Predicting one optical retrieval from another was the design of the earlier forecasting notebook; S8 does not repeat it.
 
@@ -66,7 +66,7 @@ Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-0
 
 ### S8-06 · Ridge beats a random forest once rounds respect campaigns
 
-**Measured:** leave-campaign-out, LAI, settings tuned inside each round: ridge R2 0.8956 against random forest 0.8863 over 92 rounds; best of the four regressors: svr (0.9101)
+**Measured:** leave-campaign-out, LAI, settings tuned inside each round: ridge R2 0.8999 against random forest 0.8848 over 92 rounds; best of the four regressors: svr (0.9057)
 
 **Impact:** The earlier MODIS-target notebook found the forest ahead. That ordering came from splits that let it memorise date-specific patterns; grouped rounds remove the advantage.
 
@@ -76,7 +76,7 @@ Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-0
 
 ### S8-07 · The honest score depends on which question is asked
 
-**Measured:** leave-campaign-out R2 0.8956 (RMSE 0.414, 92 rounds); leave-plot-out without plot offsets R2 0.8465 (RMSE 0.502, 37 rounds). A static per-plot offset holds 5.2 % of the target's variance
+**Measured:** leave-campaign-out R2 0.8999 (RMSE 0.406, 92 rounds); leave-plot-out without plot offsets R2 0.8483 (RMSE 0.499, 37 rounds). A static per-plot offset holds 5.2 % of the target's variance
 
 **Impact:** Quoting the higher number for a plot with no ground data overstates the model. Both are written on every run so the write-up has to pick one.
 
@@ -84,7 +84,7 @@ Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-0
 
 ### S8-08 · Peak season is where the retrieval is weakest
 
-**Measured:** at peak (DOY 160-250, n=786) the spectral model scores R2 0.203 against 0.472 with plot offsets, while green-up reaches 0.880
+**Measured:** at peak (DOY 160-250, n=786) the spectral model scores R2 0.191 against 0.454 with plot offsets, while green-up reaches 0.888
 
 **Impact:** The indices saturate once the canopy closes, and the ground barely varies there. What skill remains at peak is mostly the plot offset, not the spectra -- so a claim about peak leaf area rests on almost nothing.
 
@@ -94,7 +94,7 @@ Source: 2894 ground-satellite pairs over 37 plots and 92 field campaigns, 2015-0
 
 ### S8-10 · The satellite's forecast value decays within about a month
 
-**Measured:** gain over a calendar-only forecast: 8 d +0.051, 16 d +0.011, 32 d +0.000, 64 d -0.003. The calendar itself is flat across horizons (0.773-0.776) while carrying the last retrieval forward decays from 0.798 to 0.730
+**Measured:** gain over a calendar-only forecast: 8 d +0.050, 16 d +0.011, 32 d +0.002, 64 d -0.006. The calendar itself is flat across horizons (0.769-0.774) while carrying the last retrieval forward decays from 0.796 to 0.727
 
 **Impact:** Spectral memory fades but seasonal climatology does not, so beyond roughly a month a wall calendar forecasts leaf area as well as the satellite does. Reaching further needs a climate-driven phenology model, not more spectral features.
 

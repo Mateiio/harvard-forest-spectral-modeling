@@ -210,6 +210,37 @@ def main_scores() -> pd.DataFrame:
     return t
 
 
+def skill_over_calendar() -> pd.DataFrame:
+    """What the model adds over a model that knows only the day of year, per evaluation.
+
+    "Day of year only" is a ridge model whose inputs are the day-of-year terms
+    (``s8.model.CALENDAR``: sine and cosine over one and over half a year), fitted and scored in
+    the same rounds as the full model. "Day of year + plot offset" adds the per-plot
+    constant, so the full model differs from it only by the satellite indices.
+    ``error_removed`` = 1 - (RMSE_model / RMSE_baseline)², the share of the baseline's
+    squared error the model removes. Reads ``s8/out/cv_results.csv``.
+    """
+    cv = pd.read_csv(S8_OUT / "cv_results.csv").set_index(["target", "evaluation", "features"])
+    cases = [("leave_campaign_out", "", "spectral + calendar + plot offset", "plot offset + calendar"),
+             ("leave_year_out", "", "spectral + calendar + plot offset", "plot offset + calendar"),
+             ("leave_plot_out", "A", "spectral + calendar", "calendar only"),
+             ("leave_plot_out", "B", "spectral + calendar + plot offset", "plot offset + calendar")]
+    rows = []
+    for target in ("lai", "pai"):
+        for ev, version, model, with_offset in cases:
+            m, c = cv.loc[(target, ev, model)], cv.loc[(target, ev, "calendar only")]
+            o = cv.loc[(target, ev, with_offset)]
+            rows.append({"evaluation": EVALUATION_NAMES[ev], "version": version, "target": target,
+                         "r2_model": m["r2"], "r2_day_of_year_only": c["r2"],
+                         "r2_gain": round(m["r2"] - c["r2"], 4),
+                         "error_removed": round(1 - (m["rmse"] / c["rmse"]) ** 2, 3),
+                         "r2_day_of_year_plus_offset": o["r2"],
+                         "r2_gain_from_satellite": round(m["r2"] - o["r2"], 4)})
+    t = pd.DataFrame(rows)
+    t.index = t.index + 1
+    return t
+
+
 def campaign_block_check() -> pd.DataFrame:
     """Leave-campaign-out with 1, 2 or 3 adjacent campaigns hidden per round, and leave-year-out.
 
@@ -299,20 +330,19 @@ MODEL_NAMES = {"ridge": "ridge regression", "svr": "support vector regression (R
 def model_comparison() -> pd.DataFrame:
     """Four regressors, LAI and PAI, in every evaluation, settings tuned inside each round.
 
-    Same inputs as the chosen model (indices, date, plot offsets; leave-plot-out
-    version A drops the offsets). Each round tunes the regressor's settings on
-    its training pairs only. Read from ``s8/out/model_comparison.csv``, which
-    ``python -m s8 compare`` writes with ``s8.model.compare_models()`` (about 40
-    minutes on 32 cores; too slow to refit here).
+    Same inputs as the chosen model (indices, day-of-year terms ``s8.model.CALENDAR``,
+    plot offsets; leave-plot-out version A drops the offsets).
+    Each round tunes the regressor's settings on its training pairs only. Read from
+    ``s8/out/model_comparison.csv``, which ``python -m s8 compare`` writes with
+    ``s8.model.compare_models()`` (too slow to refit here).
     """
     c = pd.read_csv(S8_OUT / "model_comparison.csv", keep_default_na=False)
     c["evaluation"] = c["evaluation"].map(EVALUATION_NAMES)
     c["model"] = c["model"].map(MODEL_NAMES)
-    t = c[["evaluation", "version", "target", "model", "r2", "rmse", "mae", "bias",
-           "pearson_r", "rounds", "settings_most_chosen", "settings_share"]]
+    t = c[["evaluation", "version", "target", "model", "r2", "rmse",
+           "mae", "bias", "pearson_r", "rounds", "settings_most_chosen", "settings_share"]]
     t = t.sort_values(["evaluation", "version", "target", "r2"],
-                                              ascending=[True, True, True, False],
-                                              ignore_index=True)
+                      ascending=[True, True, True, False], ignore_index=True)
     t.index = t.index + 1
     return t
 

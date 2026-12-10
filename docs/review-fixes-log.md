@@ -240,3 +240,33 @@ All plots: winter PAI −0.024/yr (p = 0.0004), peak −0.045/yr (p = 0.04), lea
 
 1. Hemlock-rich plots: foliage loss on standing hemlocks; seen by the satellite in leafless scenes, hidden in summer.
 2. Other plots: peak PAI falls while leaf litter does not; points to the ground measurement, not proven. Question sent to Harvard Forest.
+
+## New step (not in the review's nine steps): day-of-year inputs (branch `paper`)
+
+**Question.** The day-of-year inputs were sin, cos and the raw day number *d*. The raw day jumps from 365 to 1 at New Year and can only tilt the seasonal curve. Is there a better encoding, and should every model get the same one?
+
+**Changed**
+
+1. [s8/data.py](../s8/data.py) `add_features()`: new columns `sin2_doy`, `cos2_doy` (sine and cosine over half a year, the second harmonic).
+2. [s8/model.py](../s8/model.py): `CALENDAR = ["sin_doy", "cos_doy", "sin2_doy", "cos2_doy"]`, the same for every regressor; `doy` is no longer an input. `compare_models()` builds its inputs from `SPECTRAL + CALENDAR`.
+3. [s8/forecast.py](../s8/forecast.py): the references use `CALENDAR`; persistence uses the same four terms of the last pass's date.
+4. [results/\_\_init\_\_.py](../results/__init__.py): docstrings of `skill_over_calendar()` and `model_comparison()`.
+5. Tests, README, write-up, recreating guide, `s8` docstring, paper: new numbers. Notebooks 00, 02, 04 re-executed.
+
+**Numbers** (LAI R²; before: sin, cos, *d*; after: sin, cos, second harmonic)
+
+| Model | Leave-campaign-out | Leave-year-out | Leave-plot-out A | Leave-plot-out B |
+|---|---|---|---|---|
+| Ridge (chosen) | 0.8956 → 0.8999 | 0.8856 → 0.8889 | 0.8465 → 0.8483 | 0.8622 → 0.8656 |
+| SVR | 0.9101 → 0.9057 | 0.8979 → 0.8938 | 0.8395 → 0.8371 | 0.8646 → 0.8642 |
+| Random forest | 0.8863 → 0.8848 | 0.8764 → 0.8790 | 0.8606 → 0.8639 | 0.8693 → 0.8699 |
+| Gradient boosting | 0.9024 → 0.8964 | 0.8886 → 0.8860 | 0.8599 → 0.8614 | 0.8762 → 0.8791 |
+| Day of year only (ridge) | 0.7186 → 0.7315 | 0.7149 → 0.7309 | 0.7364 → 0.7435 | |
+
+Other moves: error removed over day of year only, leave-campaign-out, 0.629 → 0.627; RMSE / bias 2015-2020 0.377 / −0.119 → 0.376 / −0.116, 2021-2025 0.449 / +0.117 → 0.434 / +0.119; with a year term 0.9064 → 0.9103; peak-season R² 0.47 → 0.45. 11 of 11 findings, 12 of 12 tests pass.
+
+**Conclusions**
+
+1. Ridge gains 0.002 to 0.004 everywhere: a linear model can only draw the seasonal shape its inputs allow, and the second harmonic lets it rise fast in May and stay flat in winter.
+2. SVR and gradient boosting lose up to 0.006: they could already learn the shape from sin and cos, and the extra columns add noise. They get the same inputs anyway, so the comparison is like for like.
+3. The gap between ridge and the best other model shrinks; ridge stays the chosen model.

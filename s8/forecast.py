@@ -45,6 +45,7 @@ OUT = PKG / "out"
 HORIZONS = (8, 16, 32, 64)
 MAX_STALENESS = 45      # days; beyond this the last pass carries no usable signal
 SPECTRAL = s8model.SPECTRAL
+CALENDAR = s8model.CALENDAR
 
 
 def _with_lags(sat: pd.DataFrame) -> pd.DataFrame:
@@ -85,10 +86,10 @@ def build(horizon: int, instrument_floor: str | None = s8data.INSTRUMENT_FLOOR,
 
     ang = 2 * np.pi * m["doy"] / 365.0                    # TARGET date, known ahead
     m["sin_doy"], m["cos_doy"] = np.sin(ang), np.cos(ang)
-    last_doy = m["last_pass"].dt.dayofyear
-    m["sin_last"] = np.sin(2 * np.pi * last_doy / 365.0)  # the pass's own calendar
-    m["cos_last"] = np.cos(2 * np.pi * last_doy / 365.0)
-    m["doy_last"] = last_doy
+    m["sin2_doy"], m["cos2_doy"] = np.sin(2 * ang), np.cos(2 * ang)
+    last = 2 * np.pi * m["last_pass"].dt.day_of_year / 365.0   # the pass's own calendar
+    m["sin_last"], m["cos_last"] = np.sin(last), np.cos(last)
+    m["sin2_last"], m["cos2_last"] = np.sin(2 * last), np.cos(2 * last)
     m["horizon"] = horizon
     return m.sort_values(["date", "plot"], ignore_index=True)
 
@@ -96,11 +97,11 @@ def build(horizon: int, instrument_floor: str | None = s8data.INSTRUMENT_FLOOR,
 #: name -> (columns, plot dummies). ``persistence`` deliberately uses the last
 #: pass's own calendar, so it predicts the leaf area *then*, not now.
 REFERENCES: dict[str, tuple[list[str], bool]] = {
-    "calendar": (["sin_doy", "cos_doy", "doy"], True),
-    "persistence": (SPECTRAL + ["sin_last", "cos_last", "doy_last"], True),
-    "forecast": (SPECTRAL + ["sin_doy", "cos_doy", "doy"], True),
+    "calendar": (CALENDAR, True),
+    "persistence": (SPECTRAL + ["sin_last", "cos_last", "sin2_last", "cos2_last"], True),
+    "forecast": (SPECTRAL + CALENDAR, True),
     "forecast + trend": (SPECTRAL + [f"d_{i}" for i in SPECTRAL]
-                         + ["sin_doy", "cos_doy", "doy", "lead_days"], True),
+                         + CALENDAR + ["lead_days"], True),
 }
 
 

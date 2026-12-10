@@ -5,11 +5,11 @@ tower, Petersham, Massachusetts. Ground data is HF069 plant area index. Satellit
 HLS v2.0 (Landsat 8/9 and Sentinel-2), reprocessed here rather than taken as published.
 MODIS supplies the third stream for a triple-collocation error estimate.
 
-Ridge regression on EVI2, NDVI, NIRv, day of year and a per-plot offset predicts ground LAI
-with R² 0.8956 and RMSE 0.414 for a measured plot on a new date (leave-campaign-out), and
-R² 0.8465 to 0.8622 for a plot with no ground data (leave-plot-out). Day of year alone gives
-R² 0.7186. SVR, random forest and gradient boosting are scored the same way for comparison;
-none beats ridge by more than 0.015 R² on LAI; on PAI under leave-plot-out the tree models beat it by up to 0.045 (random forest, version B: 0.8385 against 0.7931).
+Ridge regression on EVI2, NDVI, NIRv, day of year (sine and cosine over one and over half a
+year) and a per-plot offset predicts ground LAI with R² 0.8999 and RMSE 0.406 for a measured
+plot on a new date (leave-campaign-out), and R² 0.8483 to 0.8656 for a plot whose own readings
+were not used in training (leave-plot-out). Day of year alone gives R² 0.7315. SVR, random forest and gradient boosting are scored the same way for comparison;
+none beats ridge by more than 0.016 R² on LAI; on PAI under leave-plot-out the tree models beat it by up to 0.043 (random forest, version B: 0.8390 against 0.7961).
 
 **Start here:** [notebooks/00-start-here.ipynb](notebooks/00-start-here.ipynb) gives the
 question, data, results and weak spots in plain words. Every headline number comes from a

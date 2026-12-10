@@ -12,9 +12,9 @@ orders.
 
 | Question | Score |
 |---|---|
-| Leaf area index on a plot measured before, on a date nobody visited | R² 0.898, RMSE 0.411 LAI units |
-| Leaf area index on a plot that was never measured | R² 0.863, RMSE 0.476 |
-| The same, from a wall calendar alone, no satellite | R² 0.721, RMSE 0.679 |
+| Leaf area index at a measured plot, on a date left out of training | R² 0.900, RMSE 0.406 LAI units |
+| Leaf area index at a plot whose own readings were not used in training | R² 0.866, RMSE 0.470 |
+| The same, from day of year alone, no satellite | R² 0.732, RMSE 0.665 |
 | Measurement error of each stream, nothing assumed to be truth | ground 0.759 PAI, satellite 0.020 EVI2, MODIS 1.143 LAI |
 | Usable plot observations in the rebuilt spectral record | 14,406 on 411 of 1,075 dates, 2013-04-16 to 2026-08-04 |
 
@@ -261,7 +261,7 @@ every evaluation and target, tuning each model's settings inside each round, and
 `s8/out/model_comparison.csv`; finding S8-06 reads it, so run it before `run`. `run` rebuilds
 the pairs, scores the model ladder in all three evaluations on LAI and PAI, scores
 forecasting at four horizons, then recomputes its own findings. This is where leave-campaign-out
-LAI R² 0.8956 comes from.
+LAI R² 0.8999 comes from.
 
 ## Step 15. Regenerate every findings file
 
@@ -298,8 +298,8 @@ From the 2026-11-06 clean run:
 | `python -m s1 stage 0` | 1,198 granules, 7 checks PASS |
 | `s1.pipeline.run()` | 109,185 cell observations, 1,155 acquisitions, 46,200 plot rows, 14,406 usable, 411 of 1,075 dates |
 | `python -m s7 run` | ground 0.75881, satellite 0.01969, MODIS 1.14346; 14,406 rows given an uncertainty |
-| `python -m s8 run` | 2,894 pairs, 37 plots, 92 campaigns; leave-campaign-out LAI R² 0.8956, RMSE 0.4143 |
-| `python -m s8 compare` | 32 rows in `s8/out/model_comparison.csv`; about 50 minutes on 32 cores; ridge LAI leave-campaign-out 0.8956, SVR 0.9101 |
+| `python -m s8 run` | 2,894 pairs, 37 plots, 92 campaigns; leave-campaign-out LAI R² 0.8999, RMSE 0.4057 |
+| `python -m s8 compare` | 32 rows in `s8/out/model_comparison.csv`; about 50 minutes on 32 cores (the PC must not sleep); ridge LAI leave-campaign-out 0.8999, SVR 0.9057 |
 | `python -m wp0 findings` | 15 of 15 |
 | `python -m s1 findings` | 15 of 15 |
 | `python -m s7 findings` | 8 of 8 |
@@ -319,8 +319,8 @@ If a total is off, these intermediate values narrow it down:
 - Step 12: 31.4 % of cell observations survive quality masking. Most of the loss is the
   provider's own discard rule for high-aerosol retrievals, which costs 55 points of coverage
   and is not optional (S1-13).
-- Step 14, model ladder in order (leave-campaign-out, LAI): calendar 0.7186, EVI2 0.8197,
-  all three indices 0.8510, indices plus calendar 0.8614, plus plot offset 0.8956.
+- Step 14, model ladder in order (leave-campaign-out, LAI): calendar 0.7315, EVI2 0.8197,
+  all three indices 0.8510, indices plus calendar 0.8677, plus plot offset 0.8999.
 
 ## What will not match, and why
 

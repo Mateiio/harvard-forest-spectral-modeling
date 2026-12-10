@@ -14,11 +14,11 @@ needs_outputs = pytest.mark.skipif(
 def test_main_scores_match_the_readme():
     s = results.main_scores().set_index(["evaluation", "version", "model", "target"])["r2"]
     model = "Satellite + date + plot offset (the model)"
-    assert s["leave-campaign-out", "", model, "lai"] == 0.8956
-    assert s["leave-year-out", "", model, "lai"] == 0.8856
-    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "lai"] == 0.8465
-    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "pai"] == 0.8075
-    assert s["leave-campaign-out", "", "Date only (no satellite)", "lai"] == 0.7186
+    assert s["leave-campaign-out", "", model, "lai"] == 0.8999
+    assert s["leave-year-out", "", model, "lai"] == 0.8889
+    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "lai"] == 0.8483
+    assert s["leave-plot-out", "A", "Satellite + date (no plot offset)", "pai"] == 0.8077
+    assert s["leave-campaign-out", "", "Date only (no satellite)", "lai"] == 0.7315
 
 
 @needs_outputs
@@ -62,9 +62,16 @@ def test_model_comparison_is_complete():
 @needs_outputs
 def test_scores_by_year_and_sensor():
     p = results.skill_by_period().set_index("period")
-    assert (p.loc["2015 to 2020", "rmse"], p.loc["2021 to 2025", "rmse"]) == (0.3773, 0.4489)
-    assert (p.loc["2015 to 2020", "bias"], p.loc["2021 to 2025", "bias"]) == (-0.1186, 0.1171)
+    assert (p.loc["2015 to 2020", "rmse"], p.loc["2021 to 2025", "rmse"]) == (0.3761, 0.4338)
+    assert (p.loc["2015 to 2020", "bias"], p.loc["2021 to 2025", "bias"]) == (-0.1161, 0.1191)
     assert results.skill_by_year()["pairs"].sum() == 2894
     assert results.skill_by_sensor()["pairs"].sum() == 2 * 2894
     d = results.ground_satellite_drift().set_index("quantity")["slope_per_year"]
-    assert d["model error (prediction - ground), all seasons"] == 0.0421
+    assert d["model error (prediction - ground), all seasons"] == 0.0414
+
+
+@needs_outputs
+def test_skill_over_calendar():
+    t = results.skill_over_calendar().set_index(["evaluation", "version", "target"])
+    row = t.loc[("leave-campaign-out", "", "lai")]
+    assert (row["r2_day_of_year_only"], row["error_removed"]) == (0.7315, 0.627)

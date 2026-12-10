@@ -238,10 +238,10 @@ from pairs the model never saw during training or tuning.
 
 | Evaluation | LAI R² | LAI RMSE | PAI R² | PAI RMSE |
 |---|---|---|---|---|
-| leave-campaign-out | 0.8956 | 0.414 | 0.9048 | 0.414 |
-| leave-year-out | 0.8856 | 0.434 | 0.8952 | 0.434 |
-| leave-plot-out, version A | 0.8465 | 0.503 | 0.8075 | 0.588 |
-| leave-plot-out, version B | 0.8622 | 0.476 | 0.7931 | 0.610 |
+| leave-campaign-out | 0.8999 | 0.406 | 0.9085 | 0.405 |
+| leave-year-out | 0.8889 | 0.428 | 0.8978 | 0.429 |
+| leave-plot-out, version A | 0.8483 | 0.500 | 0.8077 | 0.588 |
+| leave-plot-out, version B | 0.8656 | 0.470 | 0.7961 | 0.605 |
 
 **Other models.** Support vector regression (SVR), random forest and gradient boosting were
 scored the same way, with their settings tuned inside each round
@@ -250,13 +250,22 @@ R² on LAI:
 
 | Evaluation | Ridge | SVR | Random forest | Gradient boosting |
 |---|---|---|---|---|
-| leave-campaign-out | 0.8956 | **0.9101** | 0.8863 | 0.9024 |
-| leave-year-out | 0.8856 | **0.8979** | 0.8764 | 0.8886 |
-| leave-plot-out, version A | 0.8465 | 0.8395 | **0.8606** | 0.8599 |
-| leave-plot-out, version B | 0.8622 | 0.8646 | 0.8693 | **0.8762** |
+| leave-campaign-out | 0.8999 | **0.9057** | 0.8848 | 0.8964 |
+| leave-year-out | 0.8889 | **0.8938** | 0.8790 | 0.8860 |
+| leave-plot-out, version A | 0.8483 | 0.8371 | **0.8639** | 0.8614 |
+| leave-plot-out, version B | 0.8656 | 0.8642 | 0.8699 | **0.8791** |
 
-No model is best everywhere, and none beats ridge by more than 0.015 R² on LAI; on PAI under leave-plot-out the tree models beat it by up to 0.045 (random forest, version B: 0.8385 against 0.7931). Ridge is kept
+No model is best everywhere, and none beats ridge by more than 0.016 R² on LAI; on PAI under leave-plot-out the tree models beat it by up to 0.043 (random forest, version B: 0.8390 against 0.7961). Ridge is kept
 because its coefficients can be read and checked; the others are reported as a comparison.
+
+**Day-of-year inputs.** Every model gets the same four day-of-year columns: sine and cosine
+of the day over one year, and over half a year (the second harmonic). A linear model draws
+the seasonal curve as a weighted sum of its inputs: the first pair alone gives one symmetric
+wave, and the second pair lets that wave rise fast in May, fall more slowly in autumn and stay
+flat in winter. SVR and the tree models could learn that shape from the first pair alone, and
+score a little lower with the second pair added (SVR 0.9101 → 0.9057, gradient boosting
+0.9024 → 0.8964, leave-campaign-out, LAI); they get the same inputs anyway, so the comparison
+is like for like. The raw day number is not an input: it jumps from 365 to 1 at New Year.
 
 Rather than report one number, every run scores a whole ladder of models, so you can see
 what each ingredient buys:
@@ -265,8 +274,8 @@ what each ingredient buys:
 
 *the model ladder · what each ingredient buys · the figure predates the current scores and
 calls the plot offset "plot identity"; current values (leave-campaign-out, LAI): calendar
-0.7186, EVI2 0.8197, NDVI 0.8140, three indices 0.8510, indices + calendar 0.8614, plot offset
-+ calendar 0.7636, indices + calendar + plot offset 0.8956, plus sun angle 0.8963*
+0.7315, EVI2 0.8197, NDVI 0.8140, three indices 0.8510, indices + calendar 0.8677, plot offset
++ calendar 0.7774, indices + calendar + plot offset 0.8999, plus sun angle 0.8996*
 
 Three results from that chart:
 
@@ -274,12 +283,12 @@ Three results from that chart:
    schedule, so the calendar predicts leaf area well with no satellite at all. Satellite
    skill has to be measured against this baseline, not against zero.
 2. **The plot offset helps, but less than the spectra.** Added to the calendar, one learned
-   constant per plot raises R² by 0.045 and the three indices raise it by 0.143. On top of
-   indices and calendar, the plot offset adds a further 0.034: some plots hold more leaf than
+   constant per plot raises R² by 0.046 and the three indices raise it by 0.136. On top of
+   indices and calendar, the plot offset adds a further 0.032: some plots hold more leaf than
    others, consistently.
 3. **Sun angle adds nothing.** More on that below.
 
-The chosen model is **indices + calendar + plot offset: R² 0.8956, RMSE 0.414 LAI units**
+The chosen model is **indices + calendar + plot offset: R² 0.8999, RMSE 0.406 LAI units**
 (leave-campaign-out).
 
 ## Where the model works and where it fails
@@ -295,18 +304,18 @@ once the canopy closes, adding more leaf barely changes the reflectance — the 
 *saturate*. From above, four layers of leaf and five layers of leaf look nearly the same.
 
 **The model reads low in the early years and high in the late ones.** Under
-leave-campaign-out, RMSE is 0.377 for 2015 to 2020 and 0.449 for 2021 to 2025, and the bias
+leave-campaign-out, RMSE is 0.376 for 2015 to 2020 and 0.434 for 2021 to 2025, and the bias
 (prediction minus ground) flips from −0.12 to +0.12. The satellite is not the cause: Landsat
 and Sentinel-2 show the same flip within each period. The ground is: peak-season ground LAI
 falls by 0.056 per year (p = 0.0001, 25 campaigns) while EVI2 and NDVI stay flat, and the model
 error grows on 31 of 37 plots. Adding a linear year term removes the bias and lifts R² from
-0.8956 to 0.9064, but it assumes the decline continues, so the shipped model leaves it out.
+0.8999 to 0.9103, but it assumes the decline continues, so the shipped model leaves it out.
 Whether the decline is real canopy change the indices cannot see, or a change in the ground
 measurement, is open (`results.skill_by_year()`, `results.skill_by_sensor()`,
 `results.ground_satellite_drift()`, `results.year_term_check()`).
 
-One more structural fact: **86.5% of the variance in leaf area is between dates**, and only
-13.5% is between plots on the same date. The model is mostly doing seasonal timing, with a
+One more structural fact: **86.9% of the variance in leaf area is between dates**, and only
+13.1% is between plots on the same date. The model is mostly doing seasonal timing, with a
 modest per-plot adjustment on top.
 
 ## Forecasting ahead
@@ -331,7 +340,7 @@ The solar zenith angle is how far the sun sits from straight overhead. The origi
 Forest authors explicitly invited someone to investigate whether it biases this kind of
 record. Two different questions got tangled together here, and both answers are true.
 
-**Does sun angle help predict leaf area?** No. Adding it moves R² from 0.8956 to 0.8963,
+**Does sun angle help predict leaf area?** No. Adding it moves R² from 0.8999 to 0.8996,
 far smaller than the sampling uncertainty of the score (bootstrap 95% interval 0.875–0.914). At a fixed latitude with a fixed overpass time, sun angle *is* the
 calendar, and the model already has the calendar.
 
@@ -368,7 +377,7 @@ The rest:
 
 - **The target is derived, not measured.** Everything predicts PAI-minus-plot-minimum, not
   measured leaf area. Modeling raw PAI instead gives almost identical
-  error (RMSE 0.4136 against 0.4143) once the plot offset is in the model — the subtraction is
+  error (RMSE 0.4054 against 0.4057) once the plot offset is in the model — the subtraction is
   largely absorbed by the per-plot offsets. But the target remains an estimate.
 - **The satellite record covers 40 plots, not 46.** The six harvest plots were never ordered
   from AppEEARS. They are absent by omission rather than by masking, and nothing documents

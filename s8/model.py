@@ -84,7 +84,11 @@ GRIDS = {
                            "max_leaf_nodes": [4, 8, 15, 31]}),
 }
 TARGETS = ["lai", "pai"]
-CALENDAR = ["sin_doy", "cos_doy", "doy"]
+#: Day-of-year inputs, the same for every regressor: one yearly cycle (sin, cos) and
+#: the second harmonic, which lets a linear model bend the seasonal wave (flatter
+#: winter, lopsided rise and fall). SVR and the tree models could learn that shape
+#: from sin and cos alone; they get the same inputs so the comparison is like for like.
+CALENDAR = ["sin_doy", "cos_doy", "sin2_doy", "cos2_doy"]
 SPECTRAL = ["evi2", "ndvi", "nirv"]
 EVALUATIONS = ["leave_campaign_out", "leave_year_out", "leave_plot_out"]
 CAMPAIGN_BLOCKS = [1, 2, 3]
@@ -270,7 +274,7 @@ CASES = [("leave_campaign_out", "", True), ("leave_year_out", "", True),
 def compare_models(m: pd.DataFrame, path: Path | None = None) -> pd.DataFrame:
     """Every regressor in ``MODEL_KINDS``, on LAI and PAI, in every evaluation.
 
-    Inputs are the chosen model's (indices, date, plot offsets per ``CASES``).
+    Inputs are the indices, the day-of-year terms and plot offsets per ``CASES``.
     Each finished case is appended to ``path`` at once, and cases already in
     ``path`` are skipped, so an interrupted run resumes where it stopped.
     Prints one progress line per case.
@@ -286,7 +290,8 @@ def compare_models(m: pd.DataFrame, path: Path | None = None) -> pd.DataFrame:
     print(f"model comparison: {len(seen)} cases done, {len(todo)} to run -> {path}", flush=True)
     for i, (kind, evaluation, version, offsets, target) in enumerate(todo, 1):
         t0 = time.time()
-        _, s = evaluate(m, CHOSEN, target, evaluation, offsets=offsets, kind=kind)
+        _, s = cross_validate(build(m, SPECTRAL + CALENDAR, offsets, target, evaluation),
+                              kind=kind)
         row = pd.DataFrame([{"model": kind, "evaluation": evaluation, "version": version,
                              "target": target, **{k: (json.dumps(v) if isinstance(v, dict) else v)
                                                   for k, v in s.items()}}])

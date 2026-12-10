@@ -101,10 +101,18 @@ def match(ground: pd.DataFrame, sat: pd.DataFrame,
 
 
 def add_features(m: pd.DataFrame) -> pd.DataFrame:
-    """Calendar harmonics. SZA is deliberately absent -- see the package docstring."""
+    """Day-of-year harmonics. SZA is deliberately absent -- see the package docstring.
+
+    ``sin_doy``/``cos_doy`` place the day on a circle (one cycle a year); weighted and
+    summed by a linear model they give one symmetric seasonal wave. ``sin2_doy``/
+    ``cos2_doy`` repeat twice a year and let a linear model bend that wave (flatter
+    winter, lopsided rise and fall). The raw day number is not a feature: it jumps
+    from 365 to 1 at New Year.
+    """
     m = m.copy()
     ang = 2 * np.pi * m["doy"] / 365.0
     m["sin_doy"], m["cos_doy"] = np.sin(ang), np.cos(ang)
+    m["sin2_doy"], m["cos2_doy"] = np.sin(2 * ang), np.cos(2 * ang)
     return m
 
 
