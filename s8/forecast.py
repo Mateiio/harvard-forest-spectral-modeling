@@ -11,12 +11,15 @@ rather than a retrieval scored oddly.
 
 **The calendar is not cheating.** Day-of-year for the target date is known
 arbitrarily far ahead, so it is legitimately available at forecast time. That is
-also why it is the baseline: a wall calendar forecasts LAI with no data at all,
-and anything built here has to beat it.
+also why it is the baseline: the date and each plot's usual level (its plot
+offset) forecast LAI with no satellite data at all, and anything built here has
+to beat that.
 
 **Three references, in increasing difficulty to beat.**
 
-``calendar``      target date only. Free, available for any future date.
+``calendar``      target date's day-of-year terms plus plot offsets, no
+                  satellite. Free, available for any future date. (Not the
+                  "calendar only" ladder entry, which has no plot offsets.)
 ``persistence``   run the retrieval on the last pass, carry that value forward
                   unchanged. This is the honest "nothing has changed since we
                   last looked" answer.

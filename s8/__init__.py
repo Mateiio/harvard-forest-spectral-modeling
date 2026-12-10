@@ -13,18 +13,20 @@ plant-area-index variance is seasonal. A calendar with no satellite input at all
 scores R2 0.7315 under leave-campaign-out (``results.main_scores()``). That is the baseline every
 configuration is reported against, because a model that does not beat it has learned nothing about vegetation.
 
-*Plot offsets are a separate signal the satellite cannot see.* A static per-plot offset holds
-13.2 % of the variance, and the satellite cannot see it -- S1-06 measured
+*Plot offsets are a separate signal the satellite cannot see.* 13.1 % of LAI variance lies between
+plots on the same date, and the satellite cannot see it -- S1-06 measured
 between-pixel spread inside a plot footprint at 2.1 % of the seasonal signal.
 Added to the calendar, plot offsets raise R2 from 0.7315 to 0.7774 and the three
 indices raise it to 0.8677 (``results.model_ladder()``). On top of both, the
 offsets add a further 0.0322, to 0.8999. They are therefore a declared part of the model,
-not a nuisance term. Three evaluations each answer their own question
+not a nuisance term. Four evaluations each answer their own question
 (``s8.model`` defines them):
 
   1. **leave-campaign-out** -- hide field campaigns; every plot keeps its offset
   2. **leave-year-out** -- hide a calendar year; every plot keeps its offset
   3. **leave-plot-out** -- hide one plot; it has no offset of its own
+  4. **leave-year-and-plot-out** -- hide a year and a fifth of the plots; training keeps
+     only the other plots in the other years
 
 *Zenith angle belongs to S4, not here.* SZA regressed on a day-of-year harmonic
 returns R2 0.9927 with a residual sd of 1.21 degrees, so at this latitude and
@@ -37,7 +39,7 @@ moved R2 from 0.9379 to 0.9376 on the 1,393 pairs it reaches
 (``results.rejected_inputs()``). Its five cells differ by 0.152 LAI on a typical
 date, so it cannot resolve plots; 35 % of its good-quality retrievals are flagged
 saturated; 69 used the backup empirical algorithm, which is itself an NDVI
-regression and circular against HLS predictors; and it ends 2020-12-26, costing
+regression and circular against HLS predictors; and the data ordered ends 2020-12-26 (the product continues), costing
 half the pairs.
 
 **The target is derived, not observed.** HF069 measures plant area index -- the

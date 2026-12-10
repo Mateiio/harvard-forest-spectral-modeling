@@ -224,7 +224,7 @@ one learned constant per plot, entered as a 0/1 column per plot. Continuous inpu
 standardised inside each round, and the penalty is tuned inside each round on that round's
 training pairs only.
 
-**Scoring.** Three evaluations, each holding out a different thing. Every number below comes
+**Scoring.** Four evaluations, each holding out a different thing. Every number below comes
 from pairs the model never saw during training or tuning.
 
 1. **Leave-campaign-out:** one field campaign per round, 92 rounds. Two dates from the same
@@ -232,9 +232,14 @@ from pairs the model never saw during training or tuning.
    This answers: a measured plot on a new date.
 2. **Leave-year-out:** one calendar year per round, 11 rounds. This answers: a measured plot
    in a new year.
-3. **Leave-plot-out:** one plot per round, 37 rounds. This answers: a plot with no ground
-   data. Version A trains without plot offsets. Version B trains with them and gives the
-   held-out plot the average over the training plots' offsets.
+3. **Leave-plot-out:** one plot per round, 37 rounds. This answers: a plot whose own
+   readings were not used in training. Version A trains without plot offsets. Version B
+   trains with them and gives the held-out plot the average over the training plots' offsets.
+4. **Leave-year-and-plot-out:** one calendar year and one fifth of the plots per round, 55
+   rounds; training keeps only the other plots in the other years. This answers: a plot whose
+   own readings were not used in training, on a date with no field campaign. The plots are
+   split into five fixed folds rather than held out one at a time, which keeps the rounds to
+   11 × 5. Versions A and B as in leave-plot-out.
 
 | Evaluation | LAI R² | LAI RMSE | PAI R² | PAI RMSE |
 |---|---|---|---|---|
@@ -242,6 +247,12 @@ from pairs the model never saw during training or tuning.
 | leave-year-out | 0.8889 | 0.428 | 0.8978 | 0.429 |
 | leave-plot-out, version A | 0.8483 | 0.500 | 0.8077 | 0.588 |
 | leave-plot-out, version B | 0.8656 | 0.470 | 0.7961 | 0.605 |
+| leave-year-and-plot-out, version A | 0.8366 | 0.519 | 0.7916 | 0.612 |
+| leave-year-and-plot-out, version B | 0.8506 | 0.496 | 0.7523 | 0.667 |
+
+Holding out a year as well as the plot costs 0.012 to 0.015 R² on LAI against leave-plot-out.
+Day of year alone scores 0.7200 here, so the model still removes 42 to 47% of its squared
+error.
 
 **Other models.** Support vector regression (SVR), random forest and gradient boosting were
 scored the same way, with their settings tuned inside each round
@@ -254,8 +265,12 @@ R² on LAI:
 | leave-year-out | 0.8889 | **0.8938** | 0.8790 | 0.8860 |
 | leave-plot-out, version A | 0.8483 | 0.8371 | **0.8639** | 0.8614 |
 | leave-plot-out, version B | 0.8656 | 0.8642 | 0.8699 | **0.8791** |
+| leave-year-and-plot-out, version A | **0.8366** | 0.8185 | 0.8181 | 0.8209 |
+| leave-year-and-plot-out, version B | **0.8506** | 0.8421 | 0.8213 | 0.8349 |
 
-No model is best everywhere, and none beats ridge by more than 0.016 R² on LAI; on PAI under leave-plot-out the tree models beat it by up to 0.043 (random forest, version B: 0.8390 against 0.7961). Ridge is kept
+No model is best everywhere, and none beats ridge by more than 0.016 R² on LAI; for a plot
+and year both left out, ridge is the best of the four on LAI. On PAI under leave-plot-out the
+tree models beat it by up to 0.043 (random forest, version B: 0.8390 against 0.7961). Ridge is kept
 because its coefficients can be read and checked; the others are reported as a comparison.
 
 **Day-of-year inputs.** Every model gets the same four day-of-year columns: sine and cosine
@@ -289,7 +304,8 @@ Three results from that chart:
 3. **Sun angle adds nothing.** More on that below.
 
 The chosen model is **indices + calendar + plot offset: R² 0.8999, RMSE 0.406 LAI units**
-(leave-campaign-out).
+(leave-campaign-out; 95% interval 0.877 to 0.918 from 2,000 resamples of whole field
+campaigns, `results.score_interval()`).
 
 ## Where the model works and where it fails
 
@@ -298,6 +314,21 @@ The pooled score hides a sharp seasonal split.
 ![Green-up is easy; at peak summer the indices stop telling leaf apart](figures/season-skill.svg)
 
 *skill by season, with and without the plot offset*
+
+**The model no longer leans by season.** Mean error (prediction minus ground) is −0.004 in
+winter, +0.034 at green-up, −0.008 at peak, −0.018 in senescence and +0.007 late. Giving each
+season its own slope on each index removes the green-up lean but lowers R² to 0.8954 (it fits
+noise); a spline on EVI2 changes nothing (0.8994). Neither is used
+(`results.season_bias_check()`).
+
+**The gap between ground visit and satellite pass matters a little.** Inside each season, RMSE
+rises with the gap: 0.354, 0.381, 0.404 and 0.416 LAI for 0, 1, 2 and 3 days apart, with the
+seasons weighted equally (`results.error_by_days_apart_within_season()`). The pooled table
+makes the 3-day row look worse than this because 57% of its pairs are in peak season.
+
+**Weighting pairs by satellite uncertainty does not help.** Weighting each pair by 1 / its
+EVI2 error variance (s7: Landsat 0.0145, Sentinel-2 0.0227) gives R² 0.8995 against 0.8999
+unweighted (`results.uncertainty_weight_check()`).
 
 **The model is excellent during green-up and weak at peak summer.** The reason is physical:
 once the canopy closes, adding more leaf barely changes the reflectance — the indices
@@ -326,13 +357,16 @@ the leaf area today?
 
 This uses a hard cutoff — only satellite observations dated on or before `today − h` are
 admissible. Day-of-year is still allowed, because a calendar is legitimately known
-arbitrarily far ahead. That also makes the calendar the baseline to beat. The harder
-reference is **persistence**: run the retrieval on the last available pass and carry that
-value forward.
+arbitrarily far ahead. The baseline to beat is therefore **date + plot offset**: the target
+date's day-of-year terms and each plot's usual level, no satellite (it scores higher than the
+"date only" model above, which has no plot offsets). The harder reference is
+**persistence**: run the retrieval on the last available pass and carry that value forward.
 
 ![Two months out, a wall calendar is as good as a satellite](figures/forecast-horizon.svg)
 
-*what the satellite adds over a calendar, by horizon*
+*what the satellite adds over the date and plot offset, by horizon; the figure predates the
+current scores (`results.forecast_by_horizon()`): at 8 days satellite + date 0.818, date +
+plot offset 0.774, last pass carried forward 0.796; at 16 days 0.777, 0.771 and 0.750*
 
 ## The sun angle question
 
@@ -341,20 +375,21 @@ Forest authors explicitly invited someone to investigate whether it biases this 
 record. Two different questions got tangled together here, and both answers are true.
 
 **Does sun angle help predict leaf area?** No. Adding it moves R² from 0.8999 to 0.8996,
-far smaller than the sampling uncertainty of the score (bootstrap 95% interval 0.875–0.914). At a fixed latitude with a fixed overpass time, sun angle *is* the
+and the 95% interval of that change, from resampling whole field campaigns, is −0.0013 to
++0.0006 (`results.score_interval()`). At a fixed latitude with a fixed overpass time, sun angle *is* the
 calendar, and the model already has the calendar.
 
 **Does sun angle bias what the satellite reads?** Enormously. At the same measured ground
-leaf area, spring EVI2 runs higher than autumn EVI2 — by 0.029 to 0.110 across five
-leaf-area bins.
+leaf area, spring EVI2 runs higher than autumn EVI2 — by 0.030 to 0.101 across five
+leaf-area bins (`results.spring_autumn_gap()`).
 
 ![Add the sun angle and the spring-autumn gap does not shrink, it flips sign](figures/sun-angle-flip.svg)
 
 *the spring effect, before and after sun angle*
 
 One caution, found while checking this for the report: the leaf-area × sun-angle interaction
-is strongly significant over the full angle range (t = −15.0) but **vanishes inside the
-24–40° band where spring and autumn overlap** (t = 0.34). That suggests the interaction may
+is strongly significant over the full angle range (t = −12.9) but **vanishes inside the
+24–40° band where spring and autumn overlap** (t = 1.5; `results.sun_angle_interaction()`). That suggests the interaction may
 be an artifact of the two seasons covering different angle ranges rather than real
 curvature. It needs the restricted-range version before anyone should believe it.
 
@@ -398,9 +433,6 @@ The rest:
   bundle (2015–2020, the entire comparison window) omits the quality mask from its layer
   list. The delivered data does contain it, so nothing is missing — but the provenance record
   does not match what arrived.
-- **The main extraction step has no command.** Turning 109,185 pixel-rows into 46,200
-  plot-rows was done by calling two functions from a notebook. There is no CLI entry point,
-  so the step the rest of the pipeline depends on is reproducible only by hand.
 
 ## What is not done
 
@@ -412,9 +444,12 @@ The rest:
 - **The light-response study is blocked.** Its code runs and its findings reproduce, but it
   concluded that six point sensors under a closed canopy measure stray sunbeams rather than
   plot-average light. That is the wrong instrument for the question, and the study stops
-  there. See [`s4/`](../s4/FINDINGS.md).
+  there. See [`s4/`](../s4/) and its findings (`python -m s4 findings` writes `s4/FINDINGS.md`).
 - **The angle study is at notebook one of several** — data loaded and quality-checked, no
   analysis yet. See [`study2/`](../study2/README.md).
 - **MODIS could be extended.** Its record stops at 2020-12-26, but that is a property of how
-  the data was requested, not of the product itself. Nobody has checked whether later
-  composites exist.
+  the data was requested, not of the product itself. Later composites exist: NASA's catalogue
+  ([CMR, MCD15A2H v061](https://cmr.earthdata.nasa.gov/search/collections.json?short_name=MCD15A2H&version=061))
+  lists the collection from 2002-07-04 with no end date, and has 8-day composites for this
+  site's tile (h12v04) through 2025 (checked 2026-12-10). A new AppEEARS order for
+  2021-2025 would cover the second half of the pairs.

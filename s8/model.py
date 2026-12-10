@@ -11,7 +11,7 @@
                 rest and predicts the hidden ones. Scores pool every round's
                 predictions.
 
-**Three evaluations, because each answers a different question.**
+**Four evaluations, because each answers a different question.**
 
 ``leave_campaign_out``  hide a block of ``block`` adjacent field campaigns per
                         round (1, 2 or 3; campaigns in date order). Every plot
@@ -22,7 +22,8 @@
 ``leave_year_out``      hide one calendar year per round. Answers the same for
                         a whole year with no field data.
 ``leave_plot_out``      hide one plot per round (the *held-out plot*). Answers
-                        "at a plot with no ground data, how accurate is it?"
+                        "at a plot whose own readings were not used in
+                        training, how accurate is it?"
                         Version A trains without plot offsets. Version B trains
                         with the offsets of the other plots and gives the
                         held-out plot their average. LAI needs the plot's own
@@ -32,13 +33,22 @@
                         plot's actual LAI. ``exclude_neighbours`` also drops,
                         from training, plots that share a 30 m pixel with the
                         held-out plot.
+``leave_year_and_plot_out``  hide one calendar year and one fold of plots per
+                        round: the plots are split into ``PLOT_FOLDS`` fixed
+                        folds, and each round tests one fold in one year and
+                        trains only on the other folds in the other years.
+                        Answers "at a plot whose own readings were not used in
+                        training, on a date with no field campaign, how
+                        accurate is it?" Versions A and B and LAI as in
+                        ``leave_plot_out``. Plot folds, not single plots, keep
+                        the rounds to 11 x 5 = 55.
 
 **Fitting.** Every model is a pipeline: the index and date columns are
 standardised (mean 0, SD 1, from the training pairs only), the plot-offset
 columns pass through as 0/1, then the regressor. Its settings (for ridge, the
 penalty ``alpha``) are tuned inside each round, on that round's training pairs
 only, by an inner 5-fold split grouped the same way as the round (campaign
-blocks, years or plots). The hidden pairs never influence the choice.
+blocks, years or plots; years for ``leave_year_and_plot_out``). The hidden pairs never influence the choice.
 
 ``MODEL_KINDS`` lists the regressors compared by ``compare_models()``: ridge,
 support vector regression (RBF kernel), random forest and gradient boosting.
@@ -90,7 +100,11 @@ TARGETS = ["lai", "pai"]
 #: from sin and cos alone; they get the same inputs so the comparison is like for like.
 CALENDAR = ["sin_doy", "cos_doy", "sin2_doy", "cos2_doy"]
 SPECTRAL = ["evi2", "ndvi", "nirv"]
-EVALUATIONS = ["leave_campaign_out", "leave_year_out", "leave_plot_out"]
+EVALUATIONS = ["leave_campaign_out", "leave_year_out", "leave_plot_out",
+               "leave_year_and_plot_out"]
+#: Evaluations whose test plots are absent from training (no offset, no own minimum).
+PLOT_HELD_OUT = {"leave_plot_out", "leave_year_and_plot_out"}
+PLOT_FOLDS = 5                                       # leave_year_and_plot_out
 CAMPAIGN_BLOCKS = [1, 2, 3]
 SEASON_BINS = [0, 120, 160, 250, 300, 366]          # day of year
 SEASON_LABELS = ["winter", "green-up", "peak", "senescence", "late"]
@@ -140,12 +154,17 @@ def groups_for(m: pd.DataFrame, evaluation: str, block: int = 1) -> np.ndarray:
         return pd.to_datetime(m["date"]).dt.year.to_numpy()
     if evaluation == "leave_plot_out":
         return m["plot"].to_numpy()
+    if evaluation == "leave_year_and_plot_out":
+        # group = year * 10 + plot fold; folds fixed by a seeded shuffle of the plot names
+        plots = np.random.default_rng(0).permutation(sorted(m["plot"].unique()))
+        fold = {p: i % PLOT_FOLDS for i, p in enumerate(plots)}
+        return (pd.to_datetime(m["date"]).dt.year * 10 + m["plot"].map(fold)).to_numpy()
     raise ValueError(f"unknown evaluation {evaluation!r}; one of {EVALUATIONS}")
 
 
 def build(m: pd.DataFrame, cols: list[str], offsets: bool, target: str,
           evaluation: str, block: int = 1) -> Design:
-    lai_from_pai = target == "lai" and evaluation == "leave_plot_out"
+    lai_from_pai = target == "lai" and evaluation in PLOT_HELD_OUT
     m = m.dropna(subset=cols + [target, "pai"])
     blocks, names = [m[cols].to_numpy(float)], list(cols)
     offset_plots: list[str] = []
@@ -175,6 +194,8 @@ def rounds(d: Design, neighbours: dict[str, set[str]] | None = None):
     for g in pd.unique(d.groups):
         te = d.groups == g
         tr = ~te
+        if d.evaluation == "leave_year_and_plot_out":    # other years AND other plot folds
+            tr = (d.groups // 10 != g // 10) & (d.groups % 10 != g % 10)
         if neighbours is not None and d.evaluation == "leave_plot_out":
             tr &= ~np.isin(d.plot, sorted(neighbours.get(g, set())))
         yield tr, te
@@ -190,19 +211,26 @@ def make_model(kind: str, n_features: int) -> tuple[Pipeline, dict]:
 
 
 def fit_tuned(kind: str, X: np.ndarray, y: np.ndarray, groups: np.ndarray,
-              n_features: int) -> GridSearchCV:
-    """Tune on (X, y) only, by an inner split grouped by ``groups``; refit on all of it."""
+              n_features: int, weight: np.ndarray | None = None) -> GridSearchCV:
+    """Tune on (X, y) only, by an inner split grouped by ``groups``; refit on all of it.
+
+    ``weight``, if given, is each pair's weight in the regressor's fit (tuning scores
+    stay unweighted)."""
     pipe, grid = make_model(kind, n_features)
     inner = GroupKFold(min(INNER_SPLITS, len(np.unique(groups))))
+    fit_params = {} if weight is None else {"model__sample_weight": weight}
     return GridSearchCV(pipe, grid, cv=inner, scoring="neg_mean_squared_error",
-                        n_jobs=1).fit(X, y, groups=groups)
+                        n_jobs=1).fit(X, y, groups=groups, **fit_params)
 
 
-def _one_round(kind: str, d: Design, tr: np.ndarray, te: np.ndarray):
+def _one_round(kind: str, d: Design, tr: np.ndarray, te: np.ndarray,
+               weight: np.ndarray | None = None):
     with threadpool_limits(1):
-        search = fit_tuned(kind, d.X[tr], d.y[tr], d.groups[tr], d.n_features)
+        inner = d.groups[tr] // 10 if d.evaluation == "leave_year_and_plot_out" else d.groups[tr]
+        search = fit_tuned(kind, d.X[tr], d.y[tr], inner, d.n_features,
+                           None if weight is None else weight[tr])
         Xt = d.X[te]
-        if d.evaluation == "leave_plot_out" and d.offset_plots:
+        if d.evaluation in PLOT_HELD_OUT and d.offset_plots:
             # version B: average the predictions over every training plot's offset
             train_plots = set(d.plot[tr])
             Xt = Xt.copy()
@@ -233,13 +261,15 @@ def _plain(v):
 
 
 def cross_validate(d: Design, kind: str = "ridge", exclude_neighbours: bool = False,
-                   n_jobs: int = -1) -> tuple[np.ndarray, dict]:
+                   n_jobs: int = -1, weight: np.ndarray | None = None
+                   ) -> tuple[np.ndarray, dict]:
     """Predictions for every pair from the round that hid it, and their scores.
 
-    Never refits or tunes on the hidden pairs. Rounds run in parallel.
+    Never refits or tunes on the hidden pairs. Rounds run in parallel. ``weight``
+    (one per row of ``d``) weights the regressor's fit; scores are unweighted.
     """
     nb = s8data.pixel_neighbours() if exclude_neighbours else None
-    out = Parallel(n_jobs=n_jobs)(delayed(_one_round)(kind, d, tr, te)
+    out = Parallel(n_jobs=n_jobs)(delayed(_one_round)(kind, d, tr, te, weight)
                                   for tr, te in rounds(d, nb))
     pred = np.full(len(d.y), np.nan)
     chosen = []
@@ -268,7 +298,8 @@ def evaluate(m: pd.DataFrame, name: str, target: str, evaluation: str,
 
 #: (evaluation, version, plot offsets) cases every model comparison covers.
 CASES = [("leave_campaign_out", "", True), ("leave_year_out", "", True),
-         ("leave_plot_out", "A", False), ("leave_plot_out", "B", True)]
+         ("leave_plot_out", "A", False), ("leave_plot_out", "B", True),
+         ("leave_year_and_plot_out", "A", False), ("leave_year_and_plot_out", "B", True)]
 
 
 def compare_models(m: pd.DataFrame, path: Path | None = None) -> pd.DataFrame:
@@ -438,6 +469,10 @@ def run() -> tuple[pd.DataFrame, dict]:
         **{f"leave_plot_out_A_{t}": ev(CHOSEN, t, "leave_plot_out", offsets=False)
            for t in TARGETS},
         **{f"leave_plot_out_B_{t}": ev(CHOSEN, t, "leave_plot_out") for t in TARGETS},
+        **{f"leave_year_and_plot_out_A_{t}": ev(CHOSEN, t, "leave_year_and_plot_out",
+                                                offsets=False) for t in TARGETS},
+        **{f"leave_year_and_plot_out_B_{t}": ev(CHOSEN, t, "leave_year_and_plot_out")
+           for t in TARGETS},
         "baseline_calendar_only": ev("calendar only", "lai", "leave_campaign_out"),
         "variance_budget": variance_budget(m),
         "sza_vs_calendar": sza_is_the_calendar(m),

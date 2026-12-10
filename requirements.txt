@@ -29,3 +29,4 @@ earthaccess>=0.12          # NASA Earthdata Login + granule access; REQUIRED for
 matplotlib>=3.10
 nbconvert>=7.16
 ipykernel>=6.29
+nbstripout>=0.8              # git filter: notebooks are committed without outputs

@@ -26,8 +26,18 @@ every run and reports `Reproduces: NO` if its value has moved.
 ```
 git clone https://github.com/Mateiio/harvard-forest-spectral-modeling.git
 cd harvard-forest-spectral-modeling
-pip install -r requirements.txt
+python -m venv .venv
+.venv\Scripts\activate            # Windows; on macOS or Linux: source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install -e . --no-deps
+python -m nbstripout --install        # only if you will commit: strips notebook outputs
 ```
+
+The last line installs the repo's own packages (`wp0`, `s1`, `s4`, `s7`, `s8`, `results`,
+`issues`) in editable mode, so the notebooks and tests import them from any folder
+([pyproject.toml](../pyproject.toml)). Notebook outputs are regenerated, so git keeps them
+stripped: `nbstripout --install` registers the filter that [.gitattributes](../.gitattributes)
+names, in this clone's git settings only.
 
 Python 3.14.4 on Windows 11 is what the verification run used. Nothing is platform-specific.
 
@@ -220,15 +230,12 @@ read. Needs no login.
 ## Step 12. Rebuild the spectral record
 
 ```
-python -c "from s1 import pipeline; pipeline.run()"     # 11 s
-python -c "from s1 import results; results.run()"       #  4 s
+python -m s1 extract       # 15 s
 ```
 
-The first masks every cell observation before computing any index, then aggregates to plots.
-The second writes the comparison tables against the published version.
-
-Neither has a command of its own, because the pipeline was driven from notebooks and only part
-of it was lifted into the command line. `python -m s1 run` stops after step 11 and prints
+It masks every cell observation before computing any index, aggregates to plots
+(`s1/out/hf365_v2_candidate.csv`), then writes the comparison tables against the published
+version. `python -m s1 run` is a different command: it stops after step 11 and prints
 `online stages not yet wired to a full run`. That is the whole of what it does, not a failure.
 
 ## Step 13. Estimate each stream's error
@@ -245,7 +252,7 @@ Run this before the next command. It edits `s1/out/hf365_v2_candidate.csv`, and 
 below copies that file into the deliverable tables.
 
 ```
-python -c "from s1 import archive_export as a; a.run()"   # 2 s
+python -m s1 export        # 2 s
 ```
 
 ## Step 14. Fit the model
@@ -259,7 +266,7 @@ python -m s8 run
 `build` writes the pairs. `compare` scores ridge, SVR, random forest and gradient boosting in
 every evaluation and target, tuning each model's settings inside each round, and writes
 `s8/out/model_comparison.csv`; finding S8-06 reads it, so run it before `run`. `run` rebuilds
-the pairs, scores the model ladder in all three evaluations on LAI and PAI, scores
+the pairs, scores the model ladder in all four evaluations on LAI and PAI, scores
 forecasting at four horizons, then recomputes its own findings. This is where leave-campaign-out
 LAI R² 0.8999 comes from.
 
@@ -296,7 +303,7 @@ From the 2026-11-06 clean run:
 | `python -m wp0 run` | every stage check PASS, 22 s |
 | `python -m s1 selftest` | 34 checks, `ALL PASS` |
 | `python -m s1 stage 0` | 1,198 granules, 7 checks PASS |
-| `s1.pipeline.run()` | 109,185 cell observations, 1,155 acquisitions, 46,200 plot rows, 14,406 usable, 411 of 1,075 dates |
+| `python -m s1 extract` | 109,185 cell observations, 1,155 acquisitions, 46,200 plot rows, 14,406 usable, 411 of 1,075 dates |
 | `python -m s7 run` | ground 0.75881, satellite 0.01969, MODIS 1.14346; 14,406 rows given an uncertainty |
 | `python -m s8 run` | 2,894 pairs, 37 plots, 92 campaigns; leave-campaign-out LAI R² 0.8999, RMSE 0.4057 |
 | `python -m s8 compare` | 32 rows in `s8/out/model_comparison.csv`; about 50 minutes on 32 cores (the PC must not sleep); ridge LAI leave-campaign-out 0.8999, SVR 0.9057 |

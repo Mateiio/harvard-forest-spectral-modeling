@@ -5,6 +5,10 @@
     python -m s1 stage 0              CMR granule manifest (no credentials)
     python -m s1 stage grid           verify the T18TYN anchor against WP0
     python -m s1 run                  everything; stages 1+ need credentials
+    python -m s1 extract              AppEEARS bundles -> masked pixels -> plot table
+                                      (s1/out/hf365_v2_candidate.csv) + comparison tables
+    python -m s1 export               HF365-style archive tables from the plot table
+                                      (run after `python -m s7 run`, which adds a column)
 
 Stage 0 and the selftest run without credentials. Everything that touches real
 pixels needs NASA Earthdata Login -- `check` says exactly what is missing.
@@ -182,6 +186,25 @@ def cmd_findings(args) -> int:
     return 1 if fails else 0
 
 
+def cmd_extract(args) -> int:
+    """Mask every pixel observation, compute the indices, aggregate to plots; then compare."""
+    from s1 import pipeline, results
+    stats = pipeline.run()
+    print(f"{stats['pixel_rows']:,} pixel rows -> {stats['plot_rows']:,} plot rows; "
+          f"{100 * stats['frac_usable']:.1f}% of pixel observations usable")
+    results.run()
+    print(f"written: {sio.OUT / 'hf365_v2_candidate.csv'} and the comparison tables")
+    return 0
+
+
+def cmd_export(args) -> int:
+    """Write the HF365-style archive tables from s1/out/hf365_v2_candidate.csv."""
+    from s1 import archive_export
+    archive_export.run()
+    print(f"written: archive tables in {sio.OUT}")
+    return 0
+
+
 def cmd_run(args) -> int:
     from s1 import fetch
     rc = cmd_stage(argparse.Namespace(name="0"))
@@ -207,6 +230,8 @@ def main(argv=None) -> int:
     sub.add_parser("selftest").set_defaults(fn=cmd_selftest)
     sub.add_parser("run").set_defaults(fn=cmd_run)
     sub.add_parser("findings").set_defaults(fn=cmd_findings)
+    sub.add_parser("extract").set_defaults(fn=cmd_extract)
+    sub.add_parser("export").set_defaults(fn=cmd_export)
     sp = sub.add_parser("stage")
     sp.add_argument("name")
     sp.set_defaults(fn=cmd_stage)
