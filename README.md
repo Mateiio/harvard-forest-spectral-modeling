@@ -36,6 +36,11 @@ Recreating all of it from a bare laptop, in fifteen steps:
 
 Run as `python -m <package> <command>`.
 
+Side investigations that support the main analysis but are not part of it live in
+[`issues/`](issues/): [`issues/ground_decline/`](issues/ground_decline/README.md) explains why
+ground LAI falls from 2015 on while the satellite indices stay flat
+(`python -m issues.ground_decline fetch`, then `run`).
+
 `python -m <package> findings` regenerates that package's `FINDINGS.md` from the artifacts
 on disk. A finding whose inputs are missing, or whose recomputed value no longer matches,
 is marked `Reproduces: NO`. Where a module docstring and a findings file disagree, the

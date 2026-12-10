@@ -294,6 +294,17 @@ The pooled score hides a sharp seasonal split.
 once the canopy closes, adding more leaf barely changes the reflectance — the indices
 *saturate*. From above, four layers of leaf and five layers of leaf look nearly the same.
 
+**The model reads low in the early years and high in the late ones.** Under
+leave-campaign-out, RMSE is 0.377 for 2015 to 2020 and 0.449 for 2021 to 2025, and the bias
+(prediction minus ground) flips from −0.12 to +0.12. The satellite is not the cause: Landsat
+and Sentinel-2 show the same flip within each period. The ground is: peak-season ground LAI
+falls by 0.056 per year (p = 0.0001, 25 campaigns) while EVI2 and NDVI stay flat, and the model
+error grows on 31 of 37 plots. Adding a linear year term removes the bias and lifts R² from
+0.8956 to 0.9064, but it assumes the decline continues, so the shipped model leaves it out.
+Whether the decline is real canopy change the indices cannot see, or a change in the ground
+measurement, is open (`results.skill_by_year()`, `results.skill_by_sensor()`,
+`results.ground_satellite_drift()`, `results.year_term_check()`).
+
 One more structural fact: **86.5% of the variance in leaf area is between dates**, and only
 13.5% is between plots on the same date. The model is mostly doing seasonal timing, with a
 modest per-plot adjustment on top.
